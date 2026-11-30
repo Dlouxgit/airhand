@@ -166,13 +166,12 @@ struct KeyBar: View {
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 8).padding(.bottom, 4)
             }
             if hasShortcuts {
-                HStack(spacing: 18) {
-                    tab(L.t("menu_keyboard"), index: 0)
-                    tab(L.t("menu_shortcuts"), index: 1)
-                    Spacer()
+                HStack(spacing: 0) {
+                    tab(L.t("menu_keyboard"), index: 0).frame(maxWidth: .infinity)
+                    tab(L.t("menu_shortcuts"), index: 1).frame(maxWidth: .infinity)
+                    hideButton.frame(width: 46)
                 }
-                .padding(.horizontal, 12)
-                .frame(height: 32)
+                .frame(height: 40)
                 .contentShape(Rectangle())
                 .simultaneousGesture(DragGesture(minimumDistance: 25).onEnded { value in
                     if value.translation.width > 40 { switchPage(1) }
@@ -182,8 +181,8 @@ struct KeyBar: View {
             }
             if page.selected == 0 || !hasShortcuts {
                 HStack(spacing: 0) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
                             ForEach(keys, id: \.self) { k in
                                 if k.hasPrefix("MOD:") {
                                     let m = String(k.dropFirst(4))
@@ -199,27 +198,12 @@ struct KeyBar: View {
                                     }
                                 }
                             }
+                        }
+                        .padding(.horizontal, 8)
                     }
-                    .padding(.horizontal, 8)
+                    if !hasShortcuts { hideButton.frame(width: 46) }
                 }
-                Button(action: hide) {
-                    Image(systemName: "keyboard.chevron.compact.down").font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(.white).frame(width: 46, height: 40)
-                }
-                .accessibilityLabel(L.t("hide_keyboard"))
-            }
-            .frame(height: 50)
-            .background(.ultraThinMaterial)
-            } else {
-                Button(action: hide) {
-                    Image(systemName: "keyboard.chevron.compact.down")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                        .padding(.trailing, 14)
-                }
-                .accessibilityLabel(L.t("hide_keyboard"))
-                .frame(height: 30)
+                .frame(height: 50)
                 .background(.ultraThinMaterial)
             }
         }
@@ -231,13 +215,25 @@ struct KeyBar: View {
             Text(label)
                 .font(.caption.weight(page.selected == index ? .bold : .medium))
                 .foregroundStyle(page.selected == index ? .white : .white.opacity(0.6))
-                .padding(.horizontal, 8)
-                .frame(height: 32)
+                .frame(maxWidth: .infinity, minHeight: 40)
+                .contentShape(Rectangle())
                 .overlay(alignment: .bottom) {
                     if page.selected == index { Capsule().fill(Theme.c2).frame(height: 2) }
                 }
         }
         .buttonStyle(.plain)
+    }
+
+    private var hideButton: some View {
+        Button(action: hide) {
+            Image(systemName: "keyboard.chevron.compact.down")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity, minHeight: 40)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(L.t("hide_keyboard"))
     }
 
     private func keyButton(_ label: String, highlight: KeyboardState.Sticky, _ f: @escaping () -> Void) -> some View {
@@ -259,37 +255,118 @@ struct KeyBar: View {
 /// Replaces the system keyboard while the shortcut tab is selected.
 struct ShortcutInputPanel: View {
     let state: KeyboardState
-    let os: OsKind
+    let model: ShortcutPanelModel
     let switchPage: (Int) -> Void
-    @State private var items: [SavedShortcut] = []
+    let edit: (SavedShortcut) -> Void
+    @State private var flashedShortcut: String?
+    @State private var flashGeneration = 0
 
     var body: some View {
-        ScrollView {
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                ForEach(items) { item in
-                    Button {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        state.chord(item.codes)
-                    } label: {
-                        Text(item.label())
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(.white)
-                            .frame(maxWidth: .infinity, minHeight: 40)
-                            .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 9))
-                    }
-                    .buttonStyle(.plain)
+        VStack(spacing: 0) {
+            HStack {
+                Button { edit(SavedShortcut(id: "custom:\(UUID().uuidString)", title: "", codes: [])) } label: {
+                    Label(L.t("shortcut_add"), systemImage: "plus")
+                }
+                Spacer()
+                Button(model.editing ? L.t("done") : L.t("shortcut_reorder")) {
+                    model.editing.toggle()
                 }
             }
-            .padding(10)
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 14)
+            .frame(height: 38)
+
+            ScrollView {
+                Group {
+                    if model.editing {
+                        LazyVStack(spacing: 6) {
+                            ForEach(Array(model.items.indices), id: \.self) { index in
+                                let item = model.items[index]
+                                HStack(spacing: 4) {
+                                    Text(item.label()).font(.subheadline).lineLimit(1)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    action("pencil", L.t("shortcut_edit")) { edit(item) }
+                                    action("arrow.up", L.t("shortcut_reorder"), disabled: index == 0) {
+                                        model.move(index, by: -1)
+                                    }
+                                    action("arrow.down", L.t("shortcut_reorder"), disabled: index == model.items.count - 1) {
+                                        model.move(index, by: 1)
+                                    }
+                                    if item.id.hasPrefix("custom:") {
+                                        action("trash", L.t("delete")) { model.delete(item) }
+                                    }
+                                }
+                                .foregroundStyle(.white)
+                                .padding(.leading, 12)
+                                .padding(.trailing, 4)
+                                .frame(height: 42)
+                                .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 9))
+                            }
+                        }
+                    } else {
+                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                            ForEach(model.items) { item in
+                                Button {
+                                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                    state.chord(item.codes)
+                                    flashGeneration += 1
+                                    let generation = flashGeneration
+                                    flashedShortcut = item.id
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) {
+                                        if flashGeneration == generation { flashedShortcut = nil }
+                                    }
+                                } label: {
+                                    Text(item.label())
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(.white)
+                                        .frame(maxWidth: .infinity, minHeight: 40)
+                                }
+                                .buttonStyle(ShortcutTileStyle(highlighted: flashedShortcut == item.id))
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.bottom, 10)
+            }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Theme.bg)
-        .onAppear { items = ShortcutProfiles.load(for: os) }
+        .ignoresSafeArea(.container, edges: .top)
+        .onAppear { model.reload() }
         .simultaneousGesture(DragGesture(minimumDistance: 35).onEnded { value in
             if value.translation.width < -60 && abs(value.translation.width) > abs(value.translation.height) {
                 switchPage(0)
             }
         })
         .preferredColorScheme(.dark)
+    }
+
+    private func action(_ icon: String, _ label: String, disabled: Bool = false,
+                        _ perform: @escaping () -> Void) -> some View {
+        Button(action: perform) {
+            Image(systemName: icon).font(.system(size: 15, weight: .medium))
+                .frame(width: 36, height: 40).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .disabled(disabled)
+    }
+}
+
+private struct ShortcutTileStyle: ButtonStyle {
+    let highlighted: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(
+                configuration.isPressed ? Theme.c2.opacity(0.85) :
+                    (highlighted ? Theme.c2.opacity(0.65) : Color.white.opacity(0.12)),
+                in: RoundedRectangle(cornerRadius: 9)
+            )
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
 

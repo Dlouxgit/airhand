@@ -1,5 +1,6 @@
 package app.airhand.android.ui.session
 
+import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -12,6 +13,8 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -96,6 +99,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -129,6 +133,7 @@ import app.airhand.android.ui.phone.wheelModeDesc
 import app.airhand.android.ui.phone.wheelModeName
 import app.airhand.android.ui.snapPercent
 import app.airhand.android.ui.theme.Brand
+import kotlinx.coroutines.delay
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -256,7 +261,7 @@ fun PhoneSession(
     val keysBar = when {
         shortcutPanel -> 272.dp
         imeVisible -> (if (landscape) 36.dp else 44.dp) +
-            (if (os == OsKind.MAC || os == OsKind.WINDOWS || os == OsKind.LINUX) 32.dp else 0.dp)
+            (if (os == OsKind.MAC || os == OsKind.WINDOWS || os == OsKind.LINUX) 40.dp else 0.dp)
         else -> 0.dp
     }
     val navActions = listOf(SystemAction.BACK, SystemAction.HOME, SystemAction.RECENTS).filter { it in actions }
@@ -839,8 +844,9 @@ private fun SwapCtrlCommand(session: RemoteSession) {
     HorizontalDivider(Modifier.padding(vertical = 8.dp, horizontal = 16.dp))
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Shortcuts(os: OsKind, onSend: (List<String>) -> Unit) {
+private fun Shortcuts(os: OsKind, onSend: (List<String>) -> Unit, panel: Boolean = false) {
     if (os !in listOf(OsKind.MAC, OsKind.WINDOWS, OsKind.LINUX)) return
     val store = AirhandApp.instance.shortcuts
     val context = LocalContext.current
@@ -868,7 +874,18 @@ private fun Shortcuts(os: OsKind, onSend: (List<String>) -> Unit) {
             Text(stringResource(if (editing) R.string.shortcut_done else R.string.shortcut_reorder))
         }
     }
-    items.forEachIndexed { index, item ->
+    if (panel && !editing) {
+        FlowRow(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            items.forEach { item ->
+                Key(item.title ?: labels[item.id]?.let { context.getString(it) } ?: item.id, compact = true, feedback = true) {
+                    onSend(item.codes)
+                }
+            }
+        }
+    } else items.forEachIndexed { index, item ->
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 item.title ?: labels[item.id]?.let { stringResource(it) } ?: item.id,
@@ -1465,13 +1482,11 @@ private fun KeysBar(
 ) {
     val meta = if (os == OsKind.MAC) "⌘" else if (os == OsKind.ANDROID) "◯" else "Win"
     val hasShortcuts = os == OsKind.MAC || os == OsKind.WINDOWS || os == OsKind.LINUX
-    val context = LocalContext.current
-    val labels = remember(os) { ShortcutDefaults.forOs(os).associate { it.id to it.label } }
     Column(modifier.fillMaxWidth().background(Color(0xFF1B1F2B))) {
         if (hasShortcuts) {
             var drag = 0f
             Row(
-                Modifier.fillMaxWidth().height(32.dp)
+                Modifier.fillMaxWidth().height(40.dp)
                     .pointerInput(tab) {
                         detectHorizontalDragGestures(
                             onDragStart = { drag = 0f },
@@ -1484,31 +1499,30 @@ private fun KeysBar(
                                 change.consume()
                             },
                         )
-                    }
-                    .padding(horizontal = 8.dp),
+                    },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 listOf(R.string.menu_keyboard, R.string.menu_shortcuts).forEachIndexed { index, title ->
-                    Text(
-                        stringResource(title),
-                        color = if (tab == index) Color.White else Color.White.copy(alpha = 0.6f),
-                        fontWeight = if (tab == index) FontWeight.Bold else FontWeight.Normal,
-                        fontSize = 12.sp,
-                        modifier = Modifier.clickable { onTab(index) }
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                    )
-                }
-                if (tab == 1) {
-                    Spacer(Modifier.weight(1f))
-                    IconButton(onClick = onHide, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Outlined.KeyboardHide, stringResource(R.string.hide_keyboard), tint = Color.White)
+                    Box(
+                        Modifier.weight(1f).height(40.dp).clickable { onTab(index) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            stringResource(title),
+                            color = if (tab == index) Color.White else Color.White.copy(alpha = 0.6f),
+                            fontWeight = if (tab == index) FontWeight.Bold else FontWeight.Normal,
+                            fontSize = 12.sp,
+                        )
                     }
+                }
+                IconButton(onClick = onHide, modifier = Modifier.size(40.dp)) {
+                    Icon(Icons.Outlined.KeyboardHide, stringResource(R.string.hide_keyboard), tint = Color.White)
                 }
             }
         }
         if (tab == 1 && hasShortcuts) {
             var drag = 0f
-            FlowRow(
+            Column(
                 modifier = Modifier.fillMaxWidth().weight(1f)
                     .verticalScroll(rememberScrollState())
                     .pointerInput(tab) {
@@ -1521,12 +1535,9 @@ private fun KeysBar(
                             },
                         )
                     }
-                    .padding(8.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    .padding(top = 4.dp),
             ) {
-                AirhandApp.instance.shortcuts.list(os).forEach { item ->
-                    Key(item.title ?: labels[item.id]?.let { context.getString(it) } ?: item.id, compact) { kb.chord(item.codes) }
-                }
+                Shortcuts(os, { kb.chord(it) }, panel = true)
             }
         } else {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1551,8 +1562,10 @@ private fun KeysBar(
                     Key("PgDn", compact) { kb.press("PageDown") }
                     for (i in 1..12) Key("F$i", compact) { kb.press("F$i") }
                 }
-                IconButton(onClick = onHide, modifier = Modifier.size(if (compact) 36.dp else 44.dp)) {
-                    Icon(Icons.Outlined.KeyboardHide, stringResource(R.string.hide_keyboard), tint = Color.White)
+                if (!hasShortcuts) {
+                    IconButton(onClick = onHide, modifier = Modifier.size(if (compact) 36.dp else 44.dp)) {
+                        Icon(Icons.Outlined.KeyboardHide, stringResource(R.string.hide_keyboard), tint = Color.White)
+                    }
                 }
             }
         }
@@ -1560,15 +1573,30 @@ private fun KeysBar(
 }
 
 @Composable
-private fun Key(label: String, compact: Boolean = false, onClick: () -> Unit) {
+private fun Key(label: String, compact: Boolean = false, feedback: Boolean = false, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    var flashSerial by remember { mutableIntStateOf(0) }
+    val view = LocalView.current
+    LaunchedEffect(flashSerial) {
+        if (flashSerial > 0) {
+            delay(220)
+            flashSerial = 0
+        }
+    }
+    val click = if (feedback) Modifier.clickable(interactionSource = interaction, indication = null) {
+        onClick()
+        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        flashSerial++
+    } else Modifier.clickable(onClick = onClick)
     Box(
         Modifier
             .padding(horizontal = 2.dp, vertical = if (compact) 3.dp else 4.dp)
             .widthIn(min = if (compact) 40.dp else 44.dp)
             .height(if (compact) 30.dp else 36.dp)
             .clip(RoundedCornerShape(8.dp))
-            .background(Color(0xFF2C3244))
-            .clickable(onClick = onClick)
+            .background(if (feedback && (pressed || flashSerial > 0)) Brand.accent else Color(0xFF2C3244))
+            .then(click)
             .padding(horizontal = if (compact) 8.dp else 10.dp),
         contentAlignment = Alignment.Center,
     ) {

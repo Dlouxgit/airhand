@@ -159,6 +159,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
     private let keyField = KeyField()
     private let keyboard = KeyboardState()
     private let inputPage = InputPageState()
+    private lazy var shortcutModel = ShortcutPanelModel(os: session.os)
     private let game = GameLayerView()
     private let menuButton = FloatingMenuButton()
     private var overlayHost: UIHostingController<SessionOverlay>!
@@ -166,6 +167,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
     private var navHost: UIHostingController<NavKeysBar>?
     private var accessory: UIHostingController<KeyBar>!
     private var shortcutsInput: UIHostingController<ShortcutInputPanel>!
+    private var shortcutsInputView: UIInputView!
 
     private var zoom: CGFloat = 1
     private var offset: CGPoint = .zero
@@ -241,10 +243,21 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         keyField.onComposing = { [weak self] s in self?.keyboard.composing = s }
         keyField.onPresses = { [weak self] p, down in self?.hardwareKeys(p, down) ?? false }
         shortcutsInput = UIHostingController(rootView: ShortcutInputPanel(
-            state: keyboard, os: session.os, switchPage: { [weak self] page in self?.setInputPage(page) }
+            state: keyboard, model: shortcutModel,
+            switchPage: { [weak self] page in self?.setInputPage(page) },
+            edit: { [weak self] item in self?.editShortcut(item) }
         ))
-        shortcutsInput.view.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: 260)
-        shortcutsInput.view.autoresizingMask = [.flexibleWidth]
+        shortcutsInputView = UIInputView(frame: CGRect(x: 0, y: 0, width: view.bounds.width, height: 260),
+                                         inputViewStyle: .keyboard)
+        shortcutsInputView.backgroundColor = UIColor(Theme.bg)
+        shortcutsInput.view.translatesAutoresizingMaskIntoConstraints = false
+        shortcutsInputView.addSubview(shortcutsInput.view)
+        NSLayoutConstraint.activate([
+            shortcutsInput.view.topAnchor.constraint(equalTo: shortcutsInputView.topAnchor),
+            shortcutsInput.view.leadingAnchor.constraint(equalTo: shortcutsInputView.leadingAnchor),
+            shortcutsInput.view.trailingAnchor.constraint(equalTo: shortcutsInputView.trailingAnchor),
+            shortcutsInput.view.bottomAnchor.constraint(equalTo: shortcutsInputView.bottomAnchor)
+        ])
         accessory = UIHostingController(rootView: KeyBar(
             state: keyboard, os: session.os, page: inputPage,
             switchPage: { [weak self] page in self?.setInputPage(page) },
@@ -253,7 +266,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         accessory.view.backgroundColor = .clear
         accessory.sizingOptions = [.intrinsicContentSize]
         accessory.view.frame = CGRect(x: 0, y: 0, width: view.bounds.width,
-                                      height: session.os.isPhone ? 54 : 86)
+                                      height: session.os.isPhone ? 54 : 90)
         accessory.view.autoresizingMask = [.flexibleWidth]
         keyField.inputAccessoryView = accessory.view
         view.addSubview(keyField)
@@ -801,8 +814,29 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
     private func setInputPage(_ page: Int) {
         guard inputPage.selected != page else { return }
         inputPage.selected = page
-        keyField.inputView = page == 1 ? shortcutsInput.view : nil
+        if page == 1 { shortcutModel.reload() }
+        accessory.view.frame.size.height = session.os.isPhone ? 54 : (page == 1 ? 40 : 90)
+        accessory.view.invalidateIntrinsicContentSize()
+        keyField.inputView = page == 1 ? shortcutsInputView : nil
         if keyField.isFirstResponder { keyField.reloadInputViews() }
+    }
+
+    private func editShortcut(_ item: SavedShortcut) {
+        setKeyboard(false)
+        let host = UIHostingController(rootView: ShortcutEditor(
+            shortcut: item, os: session.os,
+            save: { [weak self] changed in self?.shortcutModel.upsert(changed) },
+            close: { [weak self] in
+                guard let self else { return }
+                self.dismiss(animated: true) { [weak self] in
+                    self?.setKeyboard(true)
+                    self?.setInputPage(1)
+                }
+            }
+        ))
+        host.overrideUserInterfaceStyle = .dark
+        host.isModalInPresentation = true
+        present(host, animated: true)
     }
 
     @objc private func keyboardFrame(_ n: Notification) {

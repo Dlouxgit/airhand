@@ -1,4 +1,5 @@
 import SwiftUI
+import Observation
 
 /// A shortcut is local to the controller. The wire protocol still receives ordinary key edges.
 struct SavedShortcut: Codable, Identifiable, Equatable {
@@ -50,19 +51,59 @@ enum ShortcutProfiles {
     }
 }
 
+@Observable final class ShortcutPanelModel {
+    let os: OsKind
+    var items: [SavedShortcut]
+    var editing = false
+
+    init(os: OsKind) {
+        self.os = os
+        items = ShortcutProfiles.load(for: os)
+    }
+
+    func reload() { items = ShortcutProfiles.load(for: os) }
+
+    func upsert(_ item: SavedShortcut) {
+        if let index = items.firstIndex(where: { $0.id == item.id }) {
+            items[index] = item
+        } else {
+            items.append(item)
+        }
+        persist()
+    }
+
+    func move(_ index: Int, by offset: Int) {
+        let destination = index + offset
+        guard items.indices.contains(index), items.indices.contains(destination) else { return }
+        items.swapAt(index, destination)
+        persist()
+    }
+
+    func delete(_ item: SavedShortcut) {
+        guard item.id.hasPrefix("custom:") else { return }
+        items.removeAll { $0.id == item.id }
+        persist()
+    }
+
+    private func persist() { ShortcutProfiles.save(items, for: os) }
+}
+
 struct ShortcutEditor: View {
     let original: SavedShortcut
     let os: OsKind
     let save: (SavedShortcut) -> Void
+    let close: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
     @State private var title: String
     @State private var codes: [String]
     @State private var picking = false
 
-    init(shortcut: SavedShortcut, os: OsKind, save: @escaping (SavedShortcut) -> Void) {
+    init(shortcut: SavedShortcut, os: OsKind, save: @escaping (SavedShortcut) -> Void,
+         close: (() -> Void)? = nil) {
         original = shortcut
         self.os = os
         self.save = save
+        self.close = close
         _title = State(initialValue: shortcut.title ?? (shortcut.id.hasPrefix("custom:") ? "" : L.t(shortcut.id)))
         _codes = State(initialValue: shortcut.codes)
     }
@@ -87,7 +128,7 @@ struct ShortcutEditor: View {
             .navigationTitle(L.t("shortcut_edit"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(L.t("cancel")) { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button(L.t("cancel")) { finish() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(L.t("ok")) {
                         var item = original
@@ -95,7 +136,7 @@ struct ShortcutEditor: View {
                         item.title = name == L.t(original.id) && !original.id.hasPrefix("custom:") ? nil : name
                         item.codes = codes
                         save(item)
-                        dismiss()
+                        finish()
                     }
                     .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || codes.isEmpty)
                 }
@@ -105,5 +146,9 @@ struct ShortcutEditor: View {
             KeyPicker(initial: codes, os: os, keyboardOnly: true, maxKeys: 4) { codes = $0 }
         }
         .preferredColorScheme(.dark)
+    }
+
+    private func finish() {
+        if let close { close() } else { dismiss() }
     }
 }

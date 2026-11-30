@@ -158,7 +158,7 @@ enum L {
         "game_mouse_left": "左键", "game_mouse_right": "右键", "game_mouse_middle": "中键", "game_wheel_up": "滚轮↑", "game_wheel_down": "滚轮↓",
         "game_duplicate_item": "复制", "game_empty_layout_hint": "还没有按钮，点上面的 + 添加", "game_tip": "按住按钮就是按着那个键；空白处拖动在游戏隐藏光标时转视角。菜单 → 游戏按键 → 编辑布局可以自己摆。",
         // 快捷键
-        "shortcut_add": "添加快捷键", "shortcut_edit": "编辑快捷键", "shortcut_name": "名称", "shortcut_keys": "按键", "shortcut_pick": "选择按键",
+        "shortcut_add": "添加快捷键", "shortcut_edit": "编辑快捷键", "shortcut_reorder": "调整顺序", "shortcut_name": "名称", "shortcut_keys": "按键", "shortcut_pick": "选择按键",
         "shortcut_pick_hint": "按顺序选择最多 4 个键；先选修饰键，最后选主键",
         "combo_ctrl_alt_del": "Ctrl + Alt + Del", "combo_alt_tab": "Alt + Tab 切换窗口", "combo_win": "Win 开始菜单",
         "combo_win_d": "Win + D 显示桌面", "combo_win_e": "Win + E 文件资源管理器", "combo_win_l": "Win + L 锁屏",
@@ -337,7 +337,7 @@ enum L {
         "game_group_function": "Function keys", "game_group_nav": "Navigation & editing", "game_group_symbols": "Symbols",
         "game_mouse_left": "Left", "game_mouse_right": "Right", "game_mouse_middle": "Middle", "game_wheel_up": "Wheel ↑", "game_wheel_down": "Wheel ↓",
         "game_duplicate_item": "Duplicate", "game_empty_layout_hint": "No buttons yet — tap + above to add one", "game_tip": "Hold a button to hold its key; drag on empty space to turn the view when a game hides the cursor. Menu → Game controls → Edit layout to arrange them.",
-        "shortcut_add": "Add shortcut", "shortcut_edit": "Edit shortcut", "shortcut_name": "Name", "shortcut_keys": "Keys", "shortcut_pick": "Choose keys",
+        "shortcut_add": "Add shortcut", "shortcut_edit": "Edit shortcut", "shortcut_reorder": "Reorder", "shortcut_name": "Name", "shortcut_keys": "Keys", "shortcut_pick": "Choose keys",
         "shortcut_pick_hint": "Choose up to 4 keys in order: modifiers first, main key last",
         "combo_ctrl_alt_del": "Ctrl + Alt + Del", "combo_alt_tab": "Alt + Tab switch windows", "combo_win": "Win Start menu",
         "combo_win_d": "Win + D show desktop", "combo_win_e": "Win + E File Explorer", "combo_win_l": "Win + L lock",
