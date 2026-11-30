@@ -158,12 +158,14 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
     private let gestures = Gestures(slop: 8)
     private let keyField = KeyField()
     private let keyboard = KeyboardState()
+    private let inputPage = InputPageState()
     private let game = GameLayerView()
     private let menuButton = FloatingMenuButton()
     private var overlayHost: UIHostingController<SessionOverlay>!
     private var bannerHost: UIHostingController<SessionBanner>!
     private var navHost: UIHostingController<NavKeysBar>?
     private var accessory: UIHostingController<KeyBar>!
+    private var shortcutsInput: UIHostingController<ShortcutInputPanel>!
 
     private var zoom: CGFloat = 1
     private var offset: CGPoint = .zero
@@ -238,10 +240,20 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         keyField.onEnter = { [weak self] in self?.keyboard.press("Enter") }
         keyField.onComposing = { [weak self] s in self?.keyboard.composing = s }
         keyField.onPresses = { [weak self] p, down in self?.hardwareKeys(p, down) ?? false }
-        accessory = UIHostingController(rootView: KeyBar(state: keyboard, os: session.os, hide: { [weak self] in self?.setKeyboard(false) }))
+        shortcutsInput = UIHostingController(rootView: ShortcutInputPanel(
+            state: keyboard, os: session.os, switchPage: { [weak self] page in self?.setInputPage(page) }
+        ))
+        shortcutsInput.view.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: 260)
+        shortcutsInput.view.autoresizingMask = [.flexibleWidth]
+        accessory = UIHostingController(rootView: KeyBar(
+            state: keyboard, os: session.os, page: inputPage,
+            switchPage: { [weak self] page in self?.setInputPage(page) },
+            hide: { [weak self] in self?.setKeyboard(false) }
+        ))
         accessory.view.backgroundColor = .clear
         accessory.sizingOptions = [.intrinsicContentSize]
-        accessory.view.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: 54)
+        accessory.view.frame = CGRect(x: 0, y: 0, width: view.bounds.width,
+                                      height: session.os.isPhone ? 54 : 86)
         accessory.view.autoresizingMask = [.flexibleWidth]
         keyField.inputAccessoryView = accessory.view
         view.addSubview(keyField)
@@ -781,8 +793,16 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
             keyField.becomeFirstResponder()
         } else {
             keyField.resignFirstResponder()
+            setInputPage(0)
             becomeFirstResponder()
         }
+    }
+
+    private func setInputPage(_ page: Int) {
+        guard inputPage.selected != page else { return }
+        inputPage.selected = page
+        keyField.inputView = page == 1 ? shortcutsInput.view : nil
+        if keyField.isFirstResponder { keyField.reloadInputViews() }
     }
 
     @objc private func keyboardFrame(_ n: Notification) {

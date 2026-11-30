@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import Observation
 
 /// 画面还没来、断线重连、对方离线、会话结束时盖在画面上的那一层
 struct SessionOverlay: View {
@@ -141,10 +142,16 @@ struct NavKeysBar: View {
 }
 
 /// 软键盘上面的一排特殊键：Esc、Tab、Ctrl、Alt、Shift、Win（Mac 上是 ⌘）、方向键、Home / End、PgUp / PgDn、Del、F1–F12
+@Observable final class InputPageState { var selected = 0 }
+
 struct KeyBar: View {
     let state: KeyboardState
     let os: OsKind
+    let page: InputPageState
+    let switchPage: (Int) -> Void
     let hide: () -> Void
+
+    private var hasShortcuts: Bool { os == .mac || os == .windows || os == .linux }
 
     private let keys: [String] = ["Escape", "Tab", "MOD:ControlLeft", "MOD:AltLeft", "MOD:ShiftLeft", "MOD:MetaLeft",
                                   "ArrowLeft", "ArrowUp", "ArrowDown", "ArrowRight", "Home", "End", "PageUp", "PageDown", "Delete"]
@@ -158,24 +165,40 @@ struct KeyBar: View {
                     .background(Theme.c2.opacity(0.5), in: Capsule())
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 8).padding(.bottom, 4)
             }
-            HStack(spacing: 0) {
+            if hasShortcuts {
+                HStack(spacing: 18) {
+                    tab(L.t("menu_keyboard"), index: 0)
+                    tab(L.t("menu_shortcuts"), index: 1)
+                    Spacer()
+                }
+                .padding(.horizontal, 12)
+                .frame(height: 32)
+                .contentShape(Rectangle())
+                .simultaneousGesture(DragGesture(minimumDistance: 25).onEnded { value in
+                    if value.translation.width > 40 { switchPage(1) }
+                    if value.translation.width < -40 { switchPage(0) }
+                })
+                .background(.ultraThinMaterial)
+            }
+            if page.selected == 0 || !hasShortcuts {
+                HStack(spacing: 0) {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
-                        ForEach(keys, id: \.self) { k in
-                            if k.hasPrefix("MOD:") {
-                                let m = String(k.dropFirst(4))
-                                let st = state.state(m)
-                                keyButton(KeyMap.label(m, os: os), highlight: st) {
-                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                    state.toggle(m)
-                                }
-                            } else {
-                                keyButton(KeyMap.label(k, os: os), highlight: .off) {
-                                    UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.6)
-                                    state.press(k)
+                            ForEach(keys, id: \.self) { k in
+                                if k.hasPrefix("MOD:") {
+                                    let m = String(k.dropFirst(4))
+                                    let st = state.state(m)
+                                    keyButton(KeyMap.label(m, os: os), highlight: st) {
+                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                        state.toggle(m)
+                                    }
+                                } else {
+                                    keyButton(KeyMap.label(k, os: os), highlight: .off) {
+                                        UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.6)
+                                        state.press(k)
+                                    }
                                 }
                             }
-                        }
                     }
                     .padding(.horizontal, 8)
                 }
@@ -187,8 +210,34 @@ struct KeyBar: View {
             }
             .frame(height: 50)
             .background(.ultraThinMaterial)
+            } else {
+                Button(action: hide) {
+                    Image(systemName: "keyboard.chevron.compact.down")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        .padding(.trailing, 14)
+                }
+                .accessibilityLabel(L.t("hide_keyboard"))
+                .frame(height: 30)
+                .background(.ultraThinMaterial)
+            }
         }
         .preferredColorScheme(.dark)
+    }
+
+    private func tab(_ label: String, index: Int) -> some View {
+        Button { switchPage(index) } label: {
+            Text(label)
+                .font(.caption.weight(page.selected == index ? .bold : .medium))
+                .foregroundStyle(page.selected == index ? .white : .white.opacity(0.6))
+                .padding(.horizontal, 8)
+                .frame(height: 32)
+                .overlay(alignment: .bottom) {
+                    if page.selected == index { Capsule().fill(Theme.c2).frame(height: 2) }
+                }
+        }
+        .buttonStyle(.plain)
     }
 
     private func keyButton(_ label: String, highlight: KeyboardState.Sticky, _ f: @escaping () -> Void) -> some View {
@@ -204,6 +253,43 @@ struct KeyBar: View {
                 }
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// Replaces the system keyboard while the shortcut tab is selected.
+struct ShortcutInputPanel: View {
+    let state: KeyboardState
+    let os: OsKind
+    let switchPage: (Int) -> Void
+    @State private var items: [SavedShortcut] = []
+
+    var body: some View {
+        ScrollView {
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                ForEach(items) { item in
+                    Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        state.chord(item.codes)
+                    } label: {
+                        Text(item.label())
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity, minHeight: 40)
+                            .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 9))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(10)
+        }
+        .background(Theme.bg)
+        .onAppear { items = ShortcutProfiles.load(for: os) }
+        .simultaneousGesture(DragGesture(minimumDistance: 35).onEnded { value in
+            if value.translation.width < -60 && abs(value.translation.width) > abs(value.translation.height) {
+                switchPage(0)
+            }
+        })
+        .preferredColorScheme(.dark)
     }
 }
 

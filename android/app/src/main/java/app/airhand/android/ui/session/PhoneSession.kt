@@ -9,6 +9,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -193,6 +194,8 @@ fun PhoneSession(
 
     var mode by remember(os) { mutableStateOf(initialMode(settings.touchMode, os)) }
     var menu by remember { mutableStateOf(false) }
+    var inputTab by remember { mutableIntStateOf(0) }
+    LaunchedEffect(keyboardOpen.value) { if (!keyboardOpen.value) inputTab = 0 }
     var page by remember { mutableStateOf(Page.MAIN) }
     var confirmExit by remember { mutableStateOf(false) }
     var dismissed by remember { mutableStateOf(setOf<String>()) }
@@ -236,21 +239,33 @@ fun PhoneSession(
     // 键盘：按钮 / 三指点击打开；用系统的返回收起时同步状态
     val imeVisible = WindowInsets.isImeVisible
     var imeWasVisible by remember { mutableStateOf(false) }
-    LaunchedEffect(keyboardOpen.value) { if (keyboardOpen.value) view.showKeyboard() else view.hideKeyboard() }
+    LaunchedEffect(keyboardOpen.value, inputTab) {
+        if (keyboardOpen.value && inputTab == 0) view.showKeyboard() else view.hideKeyboard()
+    }
     LaunchedEffect(imeVisible) {
-        if (imeWasVisible && !imeVisible) keyboardOpen.value = false
+        if (imeWasVisible && !imeVisible && inputTab == 0) keyboardOpen.value = false
         imeWasVisible = imeVisible
     }
 
     BackHandler(enabled = !menu && editor == null) { confirmExit = true }
 
     val imeBottom = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
-    val keysBar = if (imeVisible) (if (landscape) 36.dp else 44.dp) else 0.dp
+    val shortcutPanel = keyboardOpen.value && inputTab == 1 &&
+        (os == OsKind.MAC || os == OsKind.WINDOWS || os == OsKind.LINUX)
+    BackHandler(enabled = shortcutPanel && !menu) { keyboardOpen.value = false; inputTab = 0 }
+    val keysBar = when {
+        shortcutPanel -> 272.dp
+        imeVisible -> (if (landscape) 36.dp else 44.dp) +
+            (if (os == OsKind.MAC || os == OsKind.WINDOWS || os == OsKind.LINUX) 32.dp else 0.dp)
+        else -> 0.dp
+    }
     val navActions = listOf(SystemAction.BACK, SystemAction.HOME, SystemAction.RECENTS).filter { it in actions }
-    val navBar = if (navActions.isNotEmpty() && settings.navKeys && !imeVisible) 48.dp else 0.dp
+    val navBar = if (navActions.isNotEmpty() && settings.navKeys && !keyboardOpen.value) 48.dp else 0.dp
     // 画面不跟着键盘缩小：键盘和特殊键挡着多高告诉 RemoteView，它把画面（放不下时是光标所在的地方）挪到键盘上面
     val density = LocalDensity.current
-    val imeInsetPx = if (imeVisible) with(density) { (imeBottom + keysBar).toPx() } else 0f
+    val imeInsetPx = if (imeVisible || shortcutPanel) with(density) {
+        (if (shortcutPanel) keysBar else imeBottom + keysBar).toPx()
+    } else 0f
     LaunchedEffect(imeInsetPx, landscape) { view.setKeyboardInset(imeInsetPx) }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -265,7 +280,7 @@ fun PhoneSession(
 
         // 游戏按键：连上了、没盖住、没开键盘（键盘会挡住）、没在编辑时才显示；收起、换方案都先松开按着的键
         val live = phase == RemoteSession.Phase.Live && video != null
-        val showGame = gameOn && live && !covered && !imeVisible && editor == null
+        val showGame = gameOn && live && !covered && !keyboardOpen.value && editor == null
         LaunchedEffect(showGame, gameLayout) { view.setGame(if (showGame) gameLayout else null) }
 
         // 被控端的提示（采集失败、不能操作……）和本机的问题
@@ -306,15 +321,17 @@ fun PhoneSession(
             }
         }
 
-        if (imeVisible) {
+        if (imeVisible || shortcutPanel) {
             KeysBar(
                 kb,
                 os,
                 compact = landscape,
-                onHide = { keyboardOpen.value = false },
+                tab = inputTab,
+                onTab = { inputTab = it },
+                onHide = { keyboardOpen.value = false; inputTab = 0 },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = imeBottom)
+                    .padding(bottom = if (shortcutPanel) 0.dp else imeBottom)
                     .height(keysBar),
             )
         } else if (navBar > 0.dp) {
@@ -329,7 +346,7 @@ fun PhoneSession(
 
         if (!covered && editor == null) {
             MenuHandle(
-                bottomInset = imeBottom + keysBar + navBar,
+                bottomInset = (if (shortcutPanel) 0.dp else imeBottom) + keysBar + navBar,
                 doubleTapKeyboard = settings.doubleTapKeyboard,
                 onClick = {
                     page = Page.MAIN
@@ -1435,41 +1452,109 @@ private fun GestureTips(mode: Gestures.Mode, onDone: () -> Unit) {
 
 // ───────────────────────────── 键盘上方的特殊键 / 手机导航键 ─────────────────────────────
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun KeysBar(kb: KeyboardController, os: OsKind, compact: Boolean = false, onHide: () -> Unit, modifier: Modifier) {
+private fun KeysBar(
+    kb: KeyboardController,
+    os: OsKind,
+    compact: Boolean = false,
+    tab: Int,
+    onTab: (Int) -> Unit,
+    onHide: () -> Unit,
+    modifier: Modifier,
+) {
     val meta = if (os == OsKind.MAC) "⌘" else if (os == OsKind.ANDROID) "◯" else "Win"
-    Row(
-        modifier
-            .fillMaxWidth()
-            .background(Color(0xFF1B1F2B)),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Row(
-            Modifier
-                .weight(1f)
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Key("Esc", compact) { kb.press("Escape") }
-            Key("Tab", compact) { kb.press("Tab") }
-            ModKey("Ctrl", kb, KeyboardController.Mod.CTRL, compact)
-            ModKey(if (os == OsKind.MAC) "⌥" else "Alt", kb, KeyboardController.Mod.ALT, compact)
-            ModKey("⇧", kb, KeyboardController.Mod.SHIFT, compact)
-            ModKey(meta, kb, KeyboardController.Mod.META, compact)
-            Key("←", compact) { kb.press("ArrowLeft") }
-            Key("↑", compact) { kb.press("ArrowUp") }
-            Key("↓", compact) { kb.press("ArrowDown") }
-            Key("→", compact) { kb.press("ArrowRight") }
-            Key("Del", compact) { kb.press("Delete") }
-            Key("Home", compact) { kb.press("Home") }
-            Key("End", compact) { kb.press("End") }
-            Key("PgUp", compact) { kb.press("PageUp") }
-            Key("PgDn", compact) { kb.press("PageDown") }
-            for (i in 1..12) Key("F$i", compact) { kb.press("F$i") }
+    val hasShortcuts = os == OsKind.MAC || os == OsKind.WINDOWS || os == OsKind.LINUX
+    val context = LocalContext.current
+    val labels = remember(os) { ShortcutDefaults.forOs(os).associate { it.id to it.label } }
+    Column(modifier.fillMaxWidth().background(Color(0xFF1B1F2B))) {
+        if (hasShortcuts) {
+            var drag = 0f
+            Row(
+                Modifier.fillMaxWidth().height(32.dp)
+                    .pointerInput(tab) {
+                        detectHorizontalDragGestures(
+                            onDragStart = { drag = 0f },
+                            onDragEnd = {
+                                if (drag > 40f) onTab(1)
+                                if (drag < -40f) onTab(0)
+                            },
+                            onHorizontalDrag = { change, amount ->
+                                drag += amount
+                                change.consume()
+                            },
+                        )
+                    }
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                listOf(R.string.menu_keyboard, R.string.menu_shortcuts).forEachIndexed { index, title ->
+                    Text(
+                        stringResource(title),
+                        color = if (tab == index) Color.White else Color.White.copy(alpha = 0.6f),
+                        fontWeight = if (tab == index) FontWeight.Bold else FontWeight.Normal,
+                        fontSize = 12.sp,
+                        modifier = Modifier.clickable { onTab(index) }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
+                if (tab == 1) {
+                    Spacer(Modifier.weight(1f))
+                    IconButton(onClick = onHide, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Outlined.KeyboardHide, stringResource(R.string.hide_keyboard), tint = Color.White)
+                    }
+                }
+            }
         }
-        IconButton(onClick = onHide, modifier = Modifier.size(if (compact) 36.dp else 44.dp)) {
-            Icon(Icons.Outlined.KeyboardHide, stringResource(R.string.hide_keyboard), tint = Color.White)
+        if (tab == 1 && hasShortcuts) {
+            var drag = 0f
+            FlowRow(
+                modifier = Modifier.fillMaxWidth().weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .pointerInput(tab) {
+                        detectHorizontalDragGestures(
+                            onDragStart = { drag = 0f },
+                            onDragEnd = { if (drag < -60f) onTab(0) },
+                            onHorizontalDrag = { change, amount ->
+                                drag += amount
+                                change.consume()
+                            },
+                        )
+                    }
+                    .padding(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                AirhandApp.instance.shortcuts.list(os).forEach { item ->
+                    Key(item.title ?: labels[item.id]?.let { context.getString(it) } ?: item.id, compact) { kb.chord(item.codes) }
+                }
+            }
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Key("Esc", compact) { kb.press("Escape") }
+                    Key("Tab", compact) { kb.press("Tab") }
+                    ModKey("Ctrl", kb, KeyboardController.Mod.CTRL, compact)
+                    ModKey(if (os == OsKind.MAC) "⌥" else "Alt", kb, KeyboardController.Mod.ALT, compact)
+                    ModKey("⇧", kb, KeyboardController.Mod.SHIFT, compact)
+                    ModKey(meta, kb, KeyboardController.Mod.META, compact)
+                    Key("←", compact) { kb.press("ArrowLeft") }
+                    Key("↑", compact) { kb.press("ArrowUp") }
+                    Key("↓", compact) { kb.press("ArrowDown") }
+                    Key("→", compact) { kb.press("ArrowRight") }
+                    Key("Del", compact) { kb.press("Delete") }
+                    Key("Home", compact) { kb.press("Home") }
+                    Key("End", compact) { kb.press("End") }
+                    Key("PgUp", compact) { kb.press("PageUp") }
+                    Key("PgDn", compact) { kb.press("PageDown") }
+                    for (i in 1..12) Key("F$i", compact) { kb.press("F$i") }
+                }
+                IconButton(onClick = onHide, modifier = Modifier.size(if (compact) 36.dp else 44.dp)) {
+                    Icon(Icons.Outlined.KeyboardHide, stringResource(R.string.hide_keyboard), tint = Color.White)
+                }
+            }
         }
     }
 }
