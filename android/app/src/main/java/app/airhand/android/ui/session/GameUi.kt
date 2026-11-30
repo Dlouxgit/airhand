@@ -701,15 +701,19 @@ private fun ColumnScope.LayoutPanel(ed: LayoutEditor) {
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-private fun KeyPicker(
+internal fun KeyPicker(
     initial: List<String>,
     onStick: ((List<String>) -> Unit)?,
     onPick: (List<String>) -> Unit,
     onDismiss: () -> Unit,
+    keyboardOnly: Boolean = false,
+    macKeys: Boolean = false,
+    maxKeys: Int = GameBind.MAX_BINDS,
 ) {
     val text = strings()
-    var combo by remember { mutableStateOf(initial.size > 1) }
-    val chosen = remember { mutableStateListOf<String>().apply { if (initial.size > 1) addAll(initial) } }
+    fun keyName(code: String) = if (macKeys && code in listOf("MetaLeft", "MetaRight")) "⌘" else GameKeys.label(code, text)
+    var combo by remember { mutableStateOf(keyboardOnly || initial.size > 1) }
+    val chosen = remember { mutableStateListOf<String>().apply { if (keyboardOnly || initial.size > 1) addAll(initial) } }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -727,7 +731,7 @@ private fun KeyPicker(
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.weight(1f),
                 )
-                FilterChip(
+                if (!keyboardOnly) FilterChip(
                     selected = combo,
                     onClick = {
                         combo = !combo
@@ -738,13 +742,13 @@ private fun KeyPicker(
             }
             if (combo) {
                 Text(
-                    stringResource(R.string.game_pick_combo_desc, GameBind.MAX_BINDS),
+                    stringResource(R.string.game_pick_combo_desc, maxKeys),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        if (chosen.isEmpty()) "—" else GameKeys.label(chosen, text),
+                        if (chosen.isEmpty()) "—" else chosen.joinToString("+") { keyName(it) },
                         style = MaterialTheme.typography.titleLarge,
                         modifier = Modifier.weight(1f),
                     )
@@ -759,20 +763,20 @@ private fun KeyPicker(
                     KeyCap(stringResource(R.string.game_stick) + " · ↑←↓→") { onStick(GameBind.ARROWS) }
                 }
             }
-            GameKeys.groups.forEach { g ->
+            GameKeys.groups.filter { !keyboardOnly || it.title != R.string.game_group_mouse }.forEach { g ->
                 GroupTitle(stringResource(g.title))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     g.tokens.forEach { t ->
                         val i = chosen.indexOf(t)
                         KeyCap(
-                            GameKeys.label(t, text),
+                            keyName(t),
                             selected = if (combo) i >= 0 else initial == listOf(t),
                             badge = if (combo && i >= 0) "${i + 1}" else null,
                         ) {
                             when {
                                 !combo -> onPick(listOf(t))
                                 i >= 0 -> chosen.removeAt(i)
-                                chosen.size < GameBind.MAX_BINDS -> chosen += t
+                                chosen.size < maxKeys -> chosen += t
                             }
                         }
                     }

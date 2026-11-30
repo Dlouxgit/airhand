@@ -376,13 +376,17 @@ struct LayoutSettings: View {
 struct KeyPicker: View {
     let initial: [String]
     let os: OsKind
+    let keyboardOnly: Bool
+    let maxKeys: Int
     let picked: ([String]) -> Void
     @State private var keys: [String]
     @Environment(\.dismiss) private var dismiss
 
-    init(initial: [String], os: OsKind, picked: @escaping ([String]) -> Void) {
+    init(initial: [String], os: OsKind, keyboardOnly: Bool = false, maxKeys: Int = 3, picked: @escaping ([String]) -> Void) {
         self.initial = initial
         self.os = os
+        self.keyboardOnly = keyboardOnly
+        self.maxKeys = maxKeys
         self.picked = picked
         _keys = State(initialValue: initial)
     }
@@ -393,7 +397,7 @@ struct KeyPicker: View {
         ("game_group_letters", (65...90).map { "Key" + String(UnicodeScalar(UInt8($0))) }),
         ("game_group_digits", (0...9).map { "Digit\($0)" }),
         ("game_group_function", (1...12).map { "F\($0)" }),
-        ("game_group_nav", ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown", "Insert", "Delete"]),
+        ("game_group_nav", ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown", "Insert", "Delete", "PrintScreen"]),
         ("game_group_symbols", ["Backquote", "Minus", "Equal", "BracketLeft", "BracketRight", "Backslash", "Semicolon", "Quote", "Comma", "Period", "Slash"]),
     ]
 
@@ -401,8 +405,8 @@ struct KeyPicker: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    Text(L.t("game_pick_combo")).font(.footnote).foregroundStyle(Theme.sub)
-                    ForEach(groups, id: \.0) { title, list in
+                    Text(L.t(keyboardOnly ? "shortcut_pick_hint" : "game_pick_combo")).font(.footnote).foregroundStyle(Theme.sub)
+                    ForEach(groups.filter { !keyboardOnly || $0.0 != "game_group_mouse" }, id: \.0) { title, list in
                         VStack(alignment: .leading, spacing: 8) {
                             SectionTitle(text: L.t(title))
                             LazyVGrid(columns: [GridItem(.adaptive(minimum: 58), spacing: 8)], spacing: 8) {
@@ -433,7 +437,7 @@ struct KeyPicker: View {
     private func chip(_ k: String) -> some View {
         let i = keys.firstIndex(of: k)
         return Button {
-            if let i { keys.remove(at: i) } else if keys.count < 3 { keys.append(k) }
+            if let i { keys.remove(at: i) } else if keys.count < maxKeys { keys.append(k) }
         } label: {
             ZStack(alignment: .topTrailing) {
                 Text(GameItem.keyLabel(k, os: os)).font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)

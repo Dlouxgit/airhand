@@ -55,6 +55,7 @@ import androidx.compose.material.icons.automirrored.outlined.VolumeOff
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -64,11 +65,13 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -112,6 +115,8 @@ import app.airhand.android.core.Preset
 import app.airhand.android.core.PrivacyState
 import app.airhand.android.core.SystemAction
 import app.airhand.android.data.Settings
+import app.airhand.android.data.SavedShortcut
+import app.airhand.android.data.ShortcutDefaults
 import app.airhand.android.data.TouchMode
 import app.airhand.android.data.WheelMode
 import app.airhand.android.ui.ConfirmDialog
@@ -800,38 +805,6 @@ private fun SubPage(title: String, onBack: () -> Unit, content: @Composable () -
     content()
 }
 
-private data class Combo(val label: Int, val codes: List<String>)
-
-private fun combos(os: OsKind): List<Combo> = when (os) {
-    OsKind.MAC -> listOf(
-        Combo(R.string.combo_cmd_tab, listOf("MetaLeft", "Tab")),
-        Combo(R.string.combo_spotlight, listOf("MetaLeft", "Space")),
-        Combo(R.string.combo_mission_control, listOf("ControlLeft", "ArrowUp")),
-        Combo(R.string.combo_cmd_w, listOf("MetaLeft", "KeyW")),
-        Combo(R.string.combo_cmd_q, listOf("MetaLeft", "KeyQ")),
-        Combo(R.string.combo_force_quit, listOf("MetaLeft", "AltLeft", "Escape")),
-        Combo(R.string.combo_lock_mac, listOf("ControlLeft", "MetaLeft", "KeyQ")),
-        Combo(R.string.combo_screenshot_mac, listOf("MetaLeft", "ShiftLeft", "Digit5")),
-        Combo(R.string.combo_copy_mac, listOf("MetaLeft", "KeyC")),
-        Combo(R.string.combo_paste_mac, listOf("MetaLeft", "KeyV")),
-        Combo(R.string.combo_undo_mac, listOf("MetaLeft", "KeyZ")),
-    )
-    else -> listOf(
-        Combo(R.string.combo_ctrl_alt_del, listOf("ControlLeft", "AltLeft", "Delete")),
-        Combo(R.string.combo_alt_tab, listOf("AltLeft", "Tab")),
-        Combo(R.string.combo_win, listOf("MetaLeft")),
-        Combo(R.string.combo_win_d, listOf("MetaLeft", "KeyD")),
-        Combo(R.string.combo_win_e, listOf("MetaLeft", "KeyE")),
-        Combo(R.string.combo_win_l, listOf("MetaLeft", "KeyL")),
-        Combo(R.string.combo_alt_f4, listOf("AltLeft", "F4")),
-        Combo(R.string.combo_task_manager, listOf("ControlLeft", "ShiftLeft", "Escape")),
-        Combo(R.string.combo_copy, listOf("ControlLeft", "KeyC")),
-        Combo(R.string.combo_paste, listOf("ControlLeft", "KeyV")),
-        Combo(R.string.combo_undo, listOf("ControlLeft", "KeyZ")),
-        Combo(R.string.combo_print_screen, listOf("PrintScreen")),
-    )
-}
-
 /** 控制 Mac 时互换外接键盘的 Ctrl 和 ⌘：只换键盘上的键，下面的快捷键和键盘上方的特殊键不变。按设备记住 */
 @Composable
 private fun SwapCtrlCommand(session: RemoteSession) {
@@ -851,16 +824,97 @@ private fun SwapCtrlCommand(session: RemoteSession) {
 
 @Composable
 private fun Shortcuts(os: OsKind, onSend: (List<String>) -> Unit) {
-    combos(os).forEach { c ->
-        Text(
-            stringResource(c.label),
-            style = MaterialTheme.typography.bodyLarge,
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable { onSend(c.codes) }
-                .padding(horizontal = 24.dp, vertical = 14.dp),
+    if (os !in listOf(OsKind.MAC, OsKind.WINDOWS, OsKind.LINUX)) return
+    val store = AirhandApp.instance.shortcuts
+    val context = LocalContext.current
+    var items by remember(os) { mutableStateOf(store.list(os)) }
+    var editing by remember(os) { mutableStateOf(false) }
+    var selected by remember(os) { mutableStateOf<SavedShortcut?>(null) }
+    var picking by remember(os) { mutableStateOf(false) }
+    var title by remember(os) { mutableStateOf("") }
+    var codes by remember(os) { mutableStateOf(emptyList<String>()) }
+    val labels = remember(os) { ShortcutDefaults.forOs(os).associate { it.id to it.label } }
+    fun persist(next: List<SavedShortcut>) {
+        items = next
+        store.save(os, next)
+    }
+    fun open(item: SavedShortcut) {
+        selected = item
+        title = item.title ?: labels[item.id]?.let { context.getString(it) }.orEmpty()
+        codes = item.codes
+    }
+
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        TextButton(onClick = { open(SavedShortcut.custom()) }) { Text(stringResource(R.string.shortcut_add)) }
+        Spacer(Modifier.weight(1f))
+        TextButton(onClick = { editing = !editing }) {
+            Text(stringResource(if (editing) R.string.shortcut_done else R.string.shortcut_reorder))
+        }
+    }
+    items.forEachIndexed { index, item ->
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                item.title ?: labels[item.id]?.let { stringResource(it) } ?: item.id,
+                style = MaterialTheme.typography.bodyLarge,
+                modifier = Modifier.weight(1f).clickable(enabled = !editing) { onSend(item.codes) }
+                    .padding(horizontal = 8.dp, vertical = 12.dp),
+            )
+            if (editing) {
+                TextButton(onClick = { open(item) }) { Text(stringResource(R.string.shortcut_edit)) }
+                TextButton(onClick = {
+                    val next = items.toMutableList()
+                    next.add(index - 1, next.removeAt(index))
+                    persist(next)
+                }, enabled = index > 0) { Text("↑") }
+                TextButton(onClick = {
+                    val next = items.toMutableList()
+                    next.add(index + 1, next.removeAt(index))
+                    persist(next)
+                }, enabled = index < items.lastIndex) { Text("↓") }
+                if (item.id.startsWith("custom:")) {
+                    IconButton(onClick = { persist(items.filterNot { it.id == item.id }) }) {
+                        Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.delete))
+                    }
+                }
+            }
+        }
+    }
+    if (selected != null && !picking) {
+        AlertDialog(
+            onDismissRequest = { selected = null },
+            title = { Text(stringResource(R.string.shortcut_edit)) },
+            text = {
+                Column {
+                    OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text(stringResource(R.string.shortcut_name)) })
+                    TextButton(onClick = { picking = true }) {
+                        Text(if (codes.isEmpty()) stringResource(R.string.shortcut_pick) else codes.joinToString("+") {
+                            if (os == OsKind.MAC && it in listOf("MetaLeft", "MetaRight")) "⌘" else GameKeys.label(it) { id -> context.getString(id) }
+                        })
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val item = selected ?: return@TextButton
+                    val name = title.trim()
+                    val defaultName = labels[item.id]?.let { context.getString(it) }
+                    val changed = item.copy(title = name.takeUnless { it == defaultName }, codes = codes)
+                    persist(if (items.any { it.id == item.id }) items.map { if (it.id == item.id) changed else it } else items + changed)
+                    selected = null
+                }, enabled = title.isNotBlank() && codes.isNotEmpty()) { Text(stringResource(R.string.save)) }
+            },
+            dismissButton = { TextButton(onClick = { selected = null }) { Text(stringResource(R.string.cancel)) } },
         )
     }
+    if (picking) KeyPicker(
+        initial = codes,
+        onStick = null,
+        onPick = { codes = it; picking = false },
+        onDismiss = { picking = false },
+        keyboardOnly = true,
+        macKeys = os == OsKind.MAC,
+        maxKeys = 4,
+    )
 }
 
 /** 系统操作的名字 */
