@@ -255,14 +255,19 @@ struct KeyBar: View {
 /// Replaces the system keyboard while the shortcut tab is selected.
 struct ShortcutInputPanel: View {
     let state: KeyboardState
+    let os: OsKind
+    let page: InputPageState
     let model: ShortcutPanelModel
     let switchPage: (Int) -> Void
+    let hide: () -> Void
     let edit: (SavedShortcut) -> Void
     @State private var flashedShortcut: String?
     @State private var flashGeneration = 0
 
     var body: some View {
         VStack(spacing: 0) {
+            KeyBar(state: state, os: os, page: page, switchPage: switchPage, hide: hide)
+
             HStack {
                 Button { edit(SavedShortcut(id: "custom:\(UUID().uuidString)", title: "", codes: [])) } label: {
                     Label(L.t("shortcut_add"), systemImage: "plus")
@@ -361,8 +366,7 @@ private struct ShortcutTileStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .background(
-                configuration.isPressed ? Theme.c2.opacity(0.85) :
-                    (highlighted ? Theme.c2.opacity(0.65) : Color.white.opacity(0.12)),
+                Color.white.opacity(configuration.isPressed ? 0.29 : (highlighted ? 0.23 : 0.12)),
                 in: RoundedRectangle(cornerRadius: 9)
             )
             .scaleEffect(configuration.isPressed ? 0.97 : 1)

@@ -243,13 +243,15 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         keyField.onComposing = { [weak self] s in self?.keyboard.composing = s }
         keyField.onPresses = { [weak self] p, down in self?.hardwareKeys(p, down) ?? false }
         shortcutsInput = UIHostingController(rootView: ShortcutInputPanel(
-            state: keyboard, model: shortcutModel,
+            state: keyboard, os: session.os, page: inputPage, model: shortcutModel,
             switchPage: { [weak self] page in self?.setInputPage(page) },
+            hide: { [weak self] in self?.setKeyboard(false) },
             edit: { [weak self] item in self?.editShortcut(item) }
         ))
-        shortcutsInputView = UIInputView(frame: CGRect(x: 0, y: 0, width: view.bounds.width, height: 260),
+        shortcutsInputView = UIInputView(frame: CGRect(x: 0, y: 0, width: view.bounds.width, height: 300),
                                          inputViewStyle: .keyboard)
         shortcutsInputView.backgroundColor = UIColor(Theme.bg)
+        shortcutsInput.view.backgroundColor = UIColor(Theme.bg)
         shortcutsInput.view.translatesAutoresizingMaskIntoConstraints = false
         shortcutsInputView.addSubview(shortcutsInput.view)
         NSLayoutConstraint.activate([
@@ -815,8 +817,9 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         guard inputPage.selected != page else { return }
         inputPage.selected = page
         if page == 1 { shortcutModel.reload() }
-        accessory.view.frame.size.height = session.os.isPhone ? 54 : (page == 1 ? 40 : 90)
+        accessory.view.frame.size.height = session.os.isPhone ? 54 : 90
         accessory.view.invalidateIntrinsicContentSize()
+        keyField.inputAccessoryView = page == 1 ? nil : accessory.view
         keyField.inputView = page == 1 ? shortcutsInputView : nil
         if keyField.isFirstResponder { keyField.reloadInputViews() }
     }

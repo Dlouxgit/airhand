@@ -1595,7 +1595,7 @@ private fun Key(label: String, compact: Boolean = false, feedback: Boolean = fal
             .widthIn(min = if (compact) 40.dp else 44.dp)
             .height(if (compact) 30.dp else 36.dp)
             .clip(RoundedCornerShape(8.dp))
-            .background(if (feedback && (pressed || flashSerial > 0)) Brand.accent else Color(0xFF2C3244))
+            .background(if (feedback && (pressed || flashSerial > 0)) Color(0xFF474A53) else Color(0xFF2C3244))
             .then(click)
             .padding(horizontal = if (compact) 8.dp else 10.dp),
         contentAlignment = Alignment.Center,
