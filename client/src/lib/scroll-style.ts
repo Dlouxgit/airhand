@@ -20,6 +20,8 @@ export const SCROLL_STYLES: ScrollStyle[] = ["auto", "bar", "edge"];
 export const EDGE_PX = 64;
 /** 边缘模式的速度：每秒移动「进到边缘里的深度 × 这个值」CSS 像素（RustDesk：每帧 0.1 × 深度，按 60 帧算） */
 const EDGE_SPEED = 6;
+/** 系统使用覆盖式滚动条时，clientWidth/Height 不会扣掉滚动条；和 styles.css 里的宽度一致 */
+const SCROLLBAR_PX = 10;
 
 /** 自动滚动：指针在显示区域（长 `view`）的 `p` 处时，长 `content` 的画面滚到哪里 */
 export function followScroll(p: number, view: number, content: number): number {
@@ -80,6 +82,8 @@ export class ViewScroll {
     // 捕获阶段：先移好画面，画面上的 RemoteInput 再按移动之后的位置算指针在画面的哪里，不用再发一次。
     // 只跟着移动走，按下时不移（见文件开头）
     host.addEventListener("pointermove", (e) => this.onMove(e), opts);
+    // 滚轮停在本地滚动条上时先于远程画面的输入处理：纵向滚动条上下滚，横向滚动条左右滚。
+    host.addEventListener("wheel", (e) => this.onWheel(e), { ...opts, passive: false });
     // 捕获阶段也会收到里面的元素的 pointerleave（按下时 RemoteInput 捕获指针、多屏时从一块画面移到另一块……），
     // 只算离开了 host 的
     host.addEventListener("pointerleave", (e) => { if (e.target === host) this.leave(); }, opts);
@@ -90,6 +94,32 @@ export class ViewScroll {
     this.abort?.abort();
     this.abort = null;
     this.host = null;
+  }
+
+  private onWheel(e: WheelEvent) {
+    const host = this.host;
+    if (!host?.classList.contains("native") || host.classList.contains("auto-scroll")) return;
+    const hasX = host.scrollWidth > host.clientWidth;
+    const hasY = host.scrollHeight > host.clientHeight;
+    if (!hasX && !hasY) return;
+    const r = host.getBoundingClientRect();
+    const x = e.clientX - r.left;
+    const y = e.clientY - r.top;
+    if (x < 0 || y < 0 || x >= r.width || y >= r.height) return;
+    const barX = Math.max(r.height - host.clientHeight, SCROLLBAR_PX);
+    const barY = Math.max(r.width - host.clientWidth, SCROLLBAR_PX);
+    const horizontal = hasX && y >= r.height - barX;
+    const vertical = hasY && x >= r.width - barY;
+    // 两条滚动条交汇的角落不是任何一条的轨道。
+    if (horizontal === vertical) return;
+    // 普通滚轮用 deltaY；触控板同时带两个方向时取用户实际移动较多的方向。
+    const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+    if (!delta) return;
+    const unit = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? horizontal ? host.clientWidth : host.clientHeight : 1;
+    if (horizontal) host.scrollLeft += delta * unit;
+    else host.scrollTop += delta * unit;
+    e.preventDefault();
+    e.stopPropagation();
   }
 
   private onMove(e: PointerEvent) {
