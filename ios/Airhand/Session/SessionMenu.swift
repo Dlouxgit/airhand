@@ -187,21 +187,18 @@ struct SessionMenu: View {
 
 // ───────────────────────────── 快捷键 ─────────────────────────────
 
+/// 快捷键页：控制手机时是对方支持的系统操作；控制电脑时是按对方系统的快捷键，可以添加、改（铅笔）、
+/// 点“编辑”后拖动排序、删自己加的。和键盘的快捷键面板是同一份列表（`ShortcutStore`）
 struct ShortcutsPage: View {
     let session: RemoteSession
     @Environment(\.dismiss) private var dismiss
-    @State private var shortcuts: [SavedShortcut]
     @State private var editor: SavedShortcut?
-    private var editable: Bool { !session.os.isPhone && session.os != .unknown }
-
-    init(session: RemoteSession) {
-        self.session = session
-        _shortcuts = State(initialValue: ShortcutProfiles.load(for: session.os))
-    }
-
-    private func persist() { ShortcutProfiles.save(shortcuts, for: session.os) }
 
     var body: some View {
+        let os = session.os
+        let store = ShortcutStore.shared
+        let shortcuts = store.list(for: os)
+        let editable = ShortcutProfiles.supports(os)
         List {
             if let actions = session.hello?.actions, !actions.isEmpty {
                 Section {
@@ -226,15 +223,17 @@ struct ShortcutsPage: View {
                                 .buttonStyle(.borderless)
                                 .accessibilityLabel(L.t("shortcut_edit"))
                         }
-                        .deleteDisabled(!item.id.hasPrefix("custom:"))
+                        .deleteDisabled(!item.isCustom)
                     }
                     .onMove { source, destination in
-                        shortcuts.move(fromOffsets: source, toOffset: destination)
-                        persist()
+                        var items = shortcuts
+                        items.move(fromOffsets: source, toOffset: destination)
+                        store.save(items, for: os)
                     }
                     .onDelete { offsets in
-                        shortcuts.remove(atOffsets: offsets)
-                        persist()
+                        var items = shortcuts
+                        items.remove(atOffsets: IndexSet(offsets.filter { shortcuts[$0].isCustom }))
+                        store.save(items, for: os)
                     }
                 }
             }
@@ -248,7 +247,7 @@ struct ShortcutsPage: View {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if editable {
                     EditButton()
-                    Button { editor = SavedShortcut(id: "custom:\(UUID().uuidString)", title: "", codes: []) } label: {
+                    Button { editor = SavedShortcut.custom() } label: {
                         Image(systemName: "plus")
                     }
                     .accessibilityLabel(L.t("shortcut_add"))
@@ -256,16 +255,8 @@ struct ShortcutsPage: View {
             }
         }
         .sheet(item: $editor) { item in
-            ShortcutEditor(shortcut: item, os: session.os) { changed in
-                if let index = shortcuts.firstIndex(where: { $0.id == changed.id }) {
-                    shortcuts[index] = changed
-                } else {
-                    shortcuts.append(changed)
-                }
-                persist()
-            }
+            ShortcutEditor(shortcut: item, os: os) { changed in store.upsert(changed, for: os) }
         }
-        .onChange(of: session.os) { _, os in shortcuts = ShortcutProfiles.load(for: os) }
     }
 }
 

@@ -141,17 +141,17 @@ struct NavKeysBar: View {
     }
 }
 
-/// 软键盘上面的一排特殊键：Esc、Tab、Ctrl、Alt、Shift、Win（Mac 上是 ⌘）、方向键、Home / End、PgUp / PgDn、Del、F1–F12
+/// 键盘那里现在是系统键盘（0）还是快捷键面板（1）
 @Observable final class InputPageState { var selected = 0 }
 
+/// 软键盘上面的一排特殊键：Esc、Tab、Ctrl、Alt、Shift、Win（Mac 上是 ⌘）、方向键、Home / End、PgUp / PgDn、Del、F1–F12。
+/// 控制电脑时右边多一个“快捷键”：点了把系统键盘换成快捷键面板（`ShortcutInputPanel`），这时它变成“键盘”，再点换回来
 struct KeyBar: View {
     let state: KeyboardState
     let os: OsKind
     let page: InputPageState
     let switchPage: (Int) -> Void
     let hide: () -> Void
-
-    private var hasShortcuts: Bool { os == .mac || os == .windows || os == .linux }
 
     private let keys: [String] = ["Escape", "Tab", "MOD:ControlLeft", "MOD:AltLeft", "MOD:ShiftLeft", "MOD:MetaLeft",
                                   "ArrowLeft", "ArrowUp", "ArrowDown", "ArrowRight", "Home", "End", "PageUp", "PageDown", "Delete"]
@@ -165,75 +165,44 @@ struct KeyBar: View {
                     .background(Theme.c2.opacity(0.5), in: Capsule())
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 8).padding(.bottom, 4)
             }
-            if hasShortcuts {
-                HStack(spacing: 0) {
-                    tab(L.t("menu_keyboard"), index: 0).frame(maxWidth: .infinity)
-                    tab(L.t("menu_shortcuts"), index: 1).frame(maxWidth: .infinity)
-                    hideButton.frame(width: 46)
-                }
-                .frame(height: 40)
-                .contentShape(Rectangle())
-                .simultaneousGesture(DragGesture(minimumDistance: 25).onEnded { value in
-                    if value.translation.width > 40 { switchPage(1) }
-                    if value.translation.width < -40 { switchPage(0) }
-                })
-                .background(.ultraThinMaterial)
-            }
-            if page.selected == 0 || !hasShortcuts {
-                HStack(spacing: 0) {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            ForEach(keys, id: \.self) { k in
-                                if k.hasPrefix("MOD:") {
-                                    let m = String(k.dropFirst(4))
-                                    let st = state.state(m)
-                                    keyButton(KeyMap.label(m, os: os), highlight: st) {
-                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                        state.toggle(m)
-                                    }
-                                } else {
-                                    keyButton(KeyMap.label(k, os: os), highlight: .off) {
-                                        UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.6)
-                                        state.press(k)
-                                    }
+            HStack(spacing: 0) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(keys, id: \.self) { k in
+                            if k.hasPrefix("MOD:") {
+                                let m = String(k.dropFirst(4))
+                                let st = state.state(m)
+                                keyButton(KeyMap.label(m, os: os), highlight: st) {
+                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                    state.toggle(m)
+                                }
+                            } else {
+                                keyButton(KeyMap.label(k, os: os), highlight: .off) {
+                                    UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.6)
+                                    state.press(k)
                                 }
                             }
                         }
-                        .padding(.horizontal, 8)
                     }
-                    if !hasShortcuts { hideButton.frame(width: 46) }
+                    .padding(.horizontal, 8)
                 }
-                .frame(height: 50)
-                .background(.ultraThinMaterial)
+                if ShortcutProfiles.supports(os) {
+                    keyButton(L.t(page.selected == 1 ? "menu_keyboard" : "menu_shortcuts"), highlight: .off) {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        switchPage(page.selected == 1 ? 0 : 1)
+                    }
+                    .padding(.leading, 6)
+                }
+                Button(action: hide) {
+                    Image(systemName: "keyboard.chevron.compact.down").font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(.white).frame(width: 46, height: 40)
+                }
+                .accessibilityLabel(L.t("hide_keyboard"))
             }
+            .frame(height: 50)
+            .background(.ultraThinMaterial)
         }
         .preferredColorScheme(.dark)
-    }
-
-    private func tab(_ label: String, index: Int) -> some View {
-        Button { switchPage(index) } label: {
-            Text(label)
-                .font(.caption.weight(page.selected == index ? .bold : .medium))
-                .foregroundStyle(page.selected == index ? .white : .white.opacity(0.6))
-                .frame(maxWidth: .infinity, minHeight: 40)
-                .contentShape(Rectangle())
-                .overlay(alignment: .bottom) {
-                    if page.selected == index { Capsule().fill(Theme.c2).frame(height: 2) }
-                }
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var hideButton: some View {
-        Button(action: hide) {
-            Image(systemName: "keyboard.chevron.compact.down")
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(maxWidth: .infinity, minHeight: 40)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(L.t("hide_keyboard"))
     }
 
     private func keyButton(_ label: String, highlight: KeyboardState.Sticky, _ f: @escaping () -> Void) -> some View {
@@ -252,29 +221,33 @@ struct KeyBar: View {
     }
 }
 
-/// Replaces the system keyboard while the shortcut tab is selected.
+/// 快捷键面板：选了“快捷键”时代替系统键盘（`SessionController` 把它设成输入框的 inputView）。
+/// 上面还是那排特殊键，下面一格格的快捷键，点了就发；“编辑”时可以改、上下移、删自己加的。
+/// 和菜单的快捷键页看同一份列表（`ShortcutStore`）
 struct ShortcutInputPanel: View {
     let state: KeyboardState
     let os: OsKind
     let page: InputPageState
-    let model: ShortcutPanelModel
     let switchPage: (Int) -> Void
     let hide: () -> Void
     let edit: (SavedShortcut) -> Void
+    @State private var editing = false
     @State private var flashedShortcut: String?
     @State private var flashGeneration = 0
 
     var body: some View {
+        let store = ShortcutStore.shared
+        let items = store.list(for: os)
         VStack(spacing: 0) {
             KeyBar(state: state, os: os, page: page, switchPage: switchPage, hide: hide)
 
             HStack {
-                Button { edit(SavedShortcut(id: "custom:\(UUID().uuidString)", title: "", codes: [])) } label: {
+                Button { edit(SavedShortcut.custom()) } label: {
                     Label(L.t("shortcut_add"), systemImage: "plus")
                 }
                 Spacer()
-                Button(model.editing ? L.t("done") : L.t("shortcut_reorder")) {
-                    model.editing.toggle()
+                Button(editing ? L.t("done") : L.t("shortcut_manage")) {
+                    editing.toggle()
                 }
             }
             .font(.subheadline.weight(.medium))
@@ -284,22 +257,24 @@ struct ShortcutInputPanel: View {
 
             ScrollView {
                 Group {
-                    if model.editing {
+                    if editing {
                         LazyVStack(spacing: 6) {
-                            ForEach(Array(model.items.indices), id: \.self) { index in
-                                let item = model.items[index]
+                            ForEach(Array(items.indices), id: \.self) { index in
+                                let item = items[index]
                                 HStack(spacing: 4) {
                                     Text(item.label()).font(.subheadline).lineLimit(1)
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                     action("pencil", L.t("shortcut_edit")) { edit(item) }
-                                    action("arrow.up", L.t("shortcut_reorder"), disabled: index == 0) {
-                                        model.move(index, by: -1)
+                                    action("arrow.up", L.t("shortcut_move_up"), disabled: index == 0) {
+                                        store.move(index, by: -1, for: os)
                                     }
-                                    action("arrow.down", L.t("shortcut_reorder"), disabled: index == model.items.count - 1) {
-                                        model.move(index, by: 1)
+                                    action("arrow.down", L.t("shortcut_move_down"), disabled: index == items.count - 1) {
+                                        store.move(index, by: 1, for: os)
                                     }
-                                    if item.id.hasPrefix("custom:") {
-                                        action("trash", L.t("delete")) { model.delete(item) }
+                                    if item.isCustom {
+                                        action("trash", L.t("delete")) { store.delete(item, for: os) }
+                                    } else {
+                                        Color.clear.frame(width: 36, height: 40)
                                     }
                                 }
                                 .foregroundStyle(.white)
@@ -311,7 +286,7 @@ struct ShortcutInputPanel: View {
                         }
                     } else {
                         LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                            ForEach(model.items) { item in
+                            ForEach(items) { item in
                                 Button {
                                     UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                                     state.chord(item.codes)
@@ -339,12 +314,6 @@ struct ShortcutInputPanel: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Theme.bg)
         .ignoresSafeArea(.container, edges: .top)
-        .onAppear { model.reload() }
-        .simultaneousGesture(DragGesture(minimumDistance: 35).onEnded { value in
-            if value.translation.width < -60 && abs(value.translation.width) > abs(value.translation.height) {
-                switchPage(0)
-            }
-        })
         .preferredColorScheme(.dark)
     }
 

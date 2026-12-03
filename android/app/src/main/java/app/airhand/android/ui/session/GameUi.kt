@@ -821,8 +821,11 @@ internal fun KeyPicker(
 
 /** 键名；控制 Mac 时 Win 键写成 ⌘、Alt 写成 ⌥（和键盘上方的特殊键一样） */
 internal fun keyLabel(code: String, mac: Boolean, text: (Int) -> String): String = when {
-    mac && (code == "MetaLeft" || code == "MetaRight") -> "⌘"
-    mac && (code == "AltLeft" || code == "AltRight") -> "⌥"
+    !mac -> GameKeys.label(code, text)
+    code == "MetaLeft" -> "⌘"
+    code == "MetaRight" -> "R-⌘"
+    code == "AltLeft" -> "⌥"
+    code == "AltRight" -> "R-⌥"
     else -> GameKeys.label(code, text)
 }
 

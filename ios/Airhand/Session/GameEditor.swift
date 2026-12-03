@@ -390,7 +390,8 @@ struct LayoutSettings: View {
     }
 }
 
-/// 选按键：鼠标、常用、字母、数字、功能键、方向和编辑、符号；按顺序点最多 3 个就是组合键
+/// 选按键：鼠标、常用、字母、数字、功能键、方向和编辑、符号；按顺序点最多 3 个就是组合键。
+/// 选快捷键时（`keyboardOnly`）只列键盘上的键，最多 `maxKeys` 个
 struct KeyPicker: View {
     let initial: [String]
     let os: OsKind
@@ -426,7 +427,8 @@ struct KeyPicker: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     Text(L.t(keyboardOnly ? "shortcut_pick_hint" : "game_pick_combo")).font(.footnote).foregroundStyle(Theme.sub)
-                    ForEach(groups.filter { !keyboardOnly || $0.0 != "game_group_mouse" }, id: \.0) { title, list in
+                    // 选快捷键时只列键盘上的键（没有鼠标、手柄）
+                    ForEach(groups.filter { !keyboardOnly || $0.1.allSatisfy(SavedShortcut.isKey) }, id: \.0) { title, list in
                         VStack(alignment: .leading, spacing: 8) {
                             SectionTitle(text: L.t(title))
                             LazyVGrid(columns: [GridItem(.adaptive(minimum: 58), spacing: 8)], spacing: 8) {
