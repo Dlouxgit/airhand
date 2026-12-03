@@ -468,7 +468,8 @@
     <string name="shortcut_edit">Edit</string>
     <string name="shortcut_name">Name</string>
     <string name="shortcut_pick">Choose keys</string>
-    <string name="shortcut_reorder">Reorder</string>
+    <string name="shortcut_move_up">Move up</string>
+    <string name="shortcut_move_down">Move down</string>
     <string name="shortcut_done">Done</string>
     <string name="combo_ctrl_alt_del">Ctrl + Alt + Del</string>
     <string name="combo_alt_tab">Alt + Tab switch windows</string>

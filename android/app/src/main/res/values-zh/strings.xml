@@ -461,7 +461,8 @@
     <string name="shortcut_edit">编辑</string>
     <string name="shortcut_name">名称</string>
     <string name="shortcut_pick">选择按键</string>
-    <string name="shortcut_reorder">调整顺序</string>
+    <string name="shortcut_move_up">上移</string>
+    <string name="shortcut_move_down">下移</string>
     <string name="shortcut_done">完成</string>
     <string name="combo_ctrl_alt_del">Ctrl + Alt + Del</string>
     <string name="combo_alt_tab">Alt + Tab 切换窗口</string>

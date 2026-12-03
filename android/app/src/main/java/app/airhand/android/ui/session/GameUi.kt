@@ -96,6 +96,7 @@ import app.airhand.android.data.GameStick
 import app.airhand.android.data.GameTemplate
 import app.airhand.android.data.KeyMode
 import app.airhand.android.data.PadStick
+import app.airhand.android.data.SavedShortcut
 import app.airhand.android.ui.ConfirmDialog
 import app.airhand.android.ui.EditTextDialog
 import kotlin.math.ln
@@ -725,7 +726,8 @@ private fun ColumnScope.LayoutPanel(ed: LayoutEditor) {
 
 /**
  * 选键：平时点一个键就选好了；打开"组合键"之后可以按顺序点最多 3 个（一起按下，例如 Ctrl+1），再点"确定"。
- * [onStick] 不为 null 时（添加）最上面还有摇杆（按哪几个键、手柄的哪个摇杆）；最下面是画面上的手柄的按钮
+ * [onStick] 不为 null 时（添加）最上面还有摇杆（按哪几个键、手柄的哪个摇杆）；最下面是画面上的手柄的按钮。
+ * 选快捷键时 [keyboardOnly]：只列键盘上的键、一直是组合键（最多 [maxKeys] 个）；[macKeys] 控制 Mac 时 Win / Alt 写成 ⌘ / ⌥
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -739,7 +741,7 @@ internal fun KeyPicker(
     maxKeys: Int = GameBind.MAX_BINDS,
 ) {
     val text = strings()
-    fun keyName(code: String) = if (macKeys && code in listOf("MetaLeft", "MetaRight")) "⌘" else GameKeys.label(code, text)
+    fun keyName(code: String) = keyLabel(code, macKeys, text)
     var combo by remember { mutableStateOf(keyboardOnly || initial.size > 1) }
     val chosen = remember { mutableStateListOf<String>().apply { if (keyboardOnly || initial.size > 1) addAll(initial) } }
     ModalBottomSheet(
@@ -794,7 +796,7 @@ internal fun KeyPicker(
                     KeyCap(stringResource(R.string.game_pad_right_stick)) { onStick(GameBind.WASD, PadStick.RIGHT) }
                 }
             }
-            GameKeys.groups.filter { !keyboardOnly || it.title != R.string.game_group_mouse }.forEach { g ->
+            GameKeys.groups.filter { !keyboardOnly || it.tokens.all(SavedShortcut::isKey) }.forEach { g ->
                 GroupTitle(stringResource(g.title))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     g.tokens.forEach { t ->
@@ -815,6 +817,13 @@ internal fun KeyPicker(
             }
         }
     }
+}
+
+/** 键名；控制 Mac 时 Win 键写成 ⌘、Alt 写成 ⌥（和键盘上方的特殊键一样） */
+internal fun keyLabel(code: String, mac: Boolean, text: (Int) -> String): String = when {
+    mac && (code == "MetaLeft" || code == "MetaRight") -> "⌘"
+    mac && (code == "AltLeft" || code == "AltRight") -> "⌥"
+    else -> GameKeys.label(code, text)
 }
 
 @Composable
