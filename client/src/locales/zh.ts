@@ -38,10 +38,26 @@ export default {
   "server.retryLater": "稍后会自动重试",
   "server.unpinned": "首次连接时信任",
   "server.unpinnedHint": "未配置证书指纹：第一次连接时记住了服务器的证书，之后证书变了就拒绝连接",
+  // 修改服务器设置（只有桌面版）
+  "server.edit": "修改",
+  "server.editHint": "修改服务器地址和证书指纹",
+  "server.fingerprint": "证书指纹",
+  "server.optional": "可选",
+  "server.fingerprintPlaceholder": "服务器日志里打印的 SHA-256 指纹",
+  "server.invalidAddress": "格式应为 地址:端口，例如 relay.example.com:4433（IPv6 地址写在方括号里）",
+  "server.invalidFingerprint": "指纹应为 64 位十六进制数字（可以用冒号或空格分隔）",
+  "server.pinnedHint": "只认这个证书：服务器的证书对不上就拒绝连接，别人冒充不了服务器",
+  "server.unpinnedEditHint": "留空：第一次连接时记住服务器的证书，之后证书变了就拒绝连接",
+  "server.remembered": "第一次连接时记住的证书",
+  "server.pinRemembered": "固定为这个",
+  "server.applyHint": "保存后本机马上用新的设置重新连接服务器，正在进行的远程控制（控制别的电脑、本机被控制）会断开。换到另一台服务器时，本机的控制码由新服务器重新分配",
+  "server.useDefault": "恢复默认",
+  "server.useDefaultHint": "填上编译进程序的服务器地址和指纹",
+  "server.save": "保存",
 
   // 设置（标签栏右侧的齿轮）
   "menu.title": "设置",
-  "menu.version": "v{version} · 控制端模式",
+  "menu.version": "v{version} · 桌面控制台",
   "menu.versionWeb": "v{version} · 网页控制台",
   "menu.name": "本机名称",
   "menu.nameHintWeb": "对方电脑上显示的控制端名称（AIRHAND_NAME）",
@@ -50,8 +66,6 @@ export default {
   "menu.configHint": "设置和我的设备都保存在这个文件里",
   "menu.copy": "复制",
   "menu.copied": "已复制",
-  "menu.toHost": "切换为被控端",
-  "menu.toHostHint": "关闭控制台，让这台电脑可以被别人控制",
   "menu.shortcuts": "键盘快捷键",
   "menu.shortcutsHint": "没有在操作远程电脑时可用",
   "shortcut.newTab": "新建连接",
@@ -92,13 +106,10 @@ export default {
   "update.problem.noPermission": "没有权限替换 Airhand，请用管理员账户更新，或者从发布页面手动下载",
   "update.problem.install": "安装失败（{detail}）",
 
-  // 关闭控制台 / 切换为被控端之前确认
+  // 关闭控制台之前确认
   "confirm.close.title": "关闭控制台？",
-  "confirm.close.body": "将断开 {n} 个远程连接，本机回到被控端模式。",
+  "confirm.close.body": "将断开 {n} 个远程连接。本机照样可以被控制。",
   "confirm.close.ok": "断开并关闭",
-  "confirm.toHost.title": "切换为被控端？",
-  "confirm.toHost.body": "将断开 {n} 个远程连接并关闭控制台。",
-  "confirm.toHost.ok": "断开并切换",
   "confirm.cancel": "取消",
 
   // 新建连接
@@ -222,6 +233,8 @@ export default {
   "session.micOn": "麦克风（正在发给对方）",
   "session.privacy": "防窥模式",
   "session.privacyOn": "防窥模式（对方的显示器黑屏）",
+  "session.gamepad": "手柄",
+  "session.gamepadOn": "手柄（插在对方电脑上）",
   "session.mouse": "鼠标：{mode}",
   "session.mouseLocked": "鼠标已锁定在画面上，长按 Esc 放开",
   "session.clickToLock": "点击画面锁定鼠标",
@@ -319,6 +332,20 @@ export default {
   "privacy.startingMac": "正在打开",
   "privacy.unavailableMac": "对方 Mac 用不了：要先在那台 Mac 的“系统设置 → 隐私与安全性 → 辅助功能”里允许 Airhand（挡住它的键盘鼠标要用到）",
 
+  // 手柄：这里接着的手柄插到对方电脑上，成为虚拟的 Xbox 360 手柄（见 lib/gamepad.ts）
+  "gamepad.send": "把手柄插到对方电脑上",
+  "gamepad.ready": "这里接着的每个手柄都会作为一个 Xbox 360 手柄插到对方电脑上（正在查看这个连接时），游戏可以让它震动",
+  "gamepad.noDriverWindows": "对方电脑要先装手柄驱动 usbip-win2：在那台电脑上重新运行 Airhand 的安装程序，选择安装它（也可以从 github.com/vadimgrn/usbip-win2/releases 下载），不用重启 Airhand",
+  "gamepad.noDriverLinux": "对方电脑既没有 uinput 也没有 vhci-hcd：在那台电脑上运行 sudo modprobe uinput",
+  "gamepad.noPermission": "对方电脑上的 Airhand 不能用 /dev/uinput：装上 Steam 的手柄规则（steam-devices），或者照 Airhand 文档加一条 udev 规则",
+  "gamepad.failed": "对方电脑没能插上虚拟手柄（{detail}），再用手柄时会重试",
+  "gamepad.unsupported": "对方电脑不能接手柄",
+  "gamepad.unsupportedMac": "对方是 Mac：macOS 不允许插虚拟手柄",
+  "gamepad.pads": "这里接着的手柄",
+  "gamepad.pad": "{n}. {name}",
+  "gamepad.noRumble": "（不能震动）",
+  "gamepad.note": "手柄只给正在查看的连接；Xbox、PlayStation、Switch Pro 等手柄的按键都按 Xbox 的位置对应",
+
   // 快捷键
   "combo.winStart": "Win 开始菜单",
   "combo.altTab": "Alt + Tab 切换窗口",
@@ -365,6 +392,7 @@ export default {
   "notice.androidNoInput": "对方手机没有开启 Airhand 的“远程操作”（无障碍服务），只能看不能操作。需要手机的主人在 Airhand 的“共享本机”页里开启",
   "notice.fileError": "“{name}”传不了：{reason}",
   "notice.filesUnsupported": "对方的 Airhand 版本较旧，不能通过剪贴板传文件",
+  "notice.gamepadUnavailable": "手柄没有发给对方：{reason}",
   "fileError.notFound": "文件不在了（被删除或改了名）",
   "fileError.denied": "没有权限读取",
   "fileError.changed": "复制之后文件变了，请重新复制",
@@ -385,7 +413,7 @@ export default {
 
   // 问题（类型，见 Rust 的 problem.rs）：与中转服务器的连接
   "problem.serverUnreachable": "无法连接服务器：{detail}",
-  "problem.certMismatch": "服务器证书与固定的指纹（或第一次连接时记住的证书）不一致，连接可能被人拦截。服务器确实换了证书的话，更新指纹或删掉记住的证书（config.toml 里的 server_fp / [server_trust]；网页控制台是 AIRHAND_SERVER_FP / server-trust.txt）",
+  "problem.certMismatch": "服务器证书与固定的指纹（或第一次连接时记住的证书）不一致，连接可能被人拦截。服务器确实换了证书的话，填上新证书的指纹（桌面版点标签栏右侧的服务器状态修改，或者删掉 config.toml 里记住的 [server_trust]；网页控制台是 AIRHAND_SERVER_FP / server-trust.txt）",
   "problem.incompatible": (p) =>
     Number(p.server) > Number(p.client) ? "与服务器版本不兼容：服务器较新，请更新 Airhand" : "与服务器版本不兼容：服务器较旧，请更新服务器",
   "problem.serverLost": "与服务器的连接已断开：{detail}",

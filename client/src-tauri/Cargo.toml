@@ -113,6 +113,10 @@ windows = { version = "0.62", features = [
 [target.'cfg(not(windows))'.dependencies]
 dirs = "7"
 
+# 控制端的手柄插成本机的虚拟 Xbox 360 手柄（见 src/host/gamepad.rs）：Windows 经 usbip-win2，Linux 经 vhci-hcd 或 uinput
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
+airhand-dock = { git = "https://github.com/sqlpxc/airhand-dock", tag = "v0.2.0" }
+
 # Linux 被控端：X11（MIT-SHM 采集 + DAMAGE 变化检测 + XFIXES 光标/剪贴板 + XTEST 注入），
 # 声音用 PulseAudio（PipeWire 的 pipewire-pulse 同样适用）监听默认输出设备。
 # x11rb 是纯 Rust 实现的 X11 协议，不依赖 libX11/libxcb；arboard 已经在用同一版本。
@@ -125,6 +129,10 @@ x11rb = { version = "0.13", features = ["shm", "damage", "xfixes", "randr", "xte
 # 不链接 libfuse：经 fusermount3 挂载
 fuser = { version = "0.15", default-features = false }
 libpulse-binding = "2"
+# 硬件视频编码（VA-API / NVENC）：使用系统 GStreamer（Debian 12 为 1.22），与 WebKitGTK 共用同一套运行时库
+gstreamer = { version = "0.23", features = ["v1_22"] }
+gstreamer-app = { version = "0.23", features = ["v1_22"] }
+gstreamer-video = { version = "0.23", features = ["v1_22"] }
 
 # macOS 被控端：ScreenCaptureKit 采集画面和系统声音，VideoToolbox 硬件编码，CGEvent 注入键鼠，
 # NSPasteboard 检测剪贴板变化。与 Tauri 用同一套 objc2 绑定（版本一致，不会重复编译两份）；

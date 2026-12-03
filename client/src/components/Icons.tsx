@@ -44,6 +44,17 @@ export const IconGamepad = (p: P) =>
       <path d="M15.5 10.5h.01M17 12.5h.01" />
     </>,
   );
+/** 本机的手柄插到对方电脑上（工具栏的手柄按钮）：两个摇杆，和鼠标的游戏模式分开 */
+export const IconController = (p: P) =>
+  base(
+    p,
+    <>
+      <path d="M7.5 7h9a4.5 4.5 0 0 1 4.4 5.4l-.9 4.3a2.3 2.3 0 0 1-4 1L14.3 16H9.7L8 17.7a2.3 2.3 0 0 1-4-1l-.9-4.3A4.5 4.5 0 0 1 7.5 7z" />
+      <circle cx="8.5" cy="11.2" r="1.6" />
+      <circle cx="15.5" cy="13" r="1.6" />
+      <path d="M12 4v3" />
+    </>,
+  );
 export const IconGrid = (p: P) =>
   base(
     p,
@@ -152,7 +163,6 @@ export const IconPower = (p: P) => base(p, <path d="M12 3v8M6.4 6.6a8 8 0 1 0 11
 export const IconRefresh = (p: P) =>
   base(p, <path d="M20 11a8 8 0 0 0-14.6-4.5M4 4v4h4M4 13a8 8 0 0 0 14.6 4.5M20 20v-4h-4" />);
 export const IconChevron = (p: P) => base(p, <path d="M6 9l6 6 6-6" />);
-export const IconSwap = (p: P) => base(p, <path d="M7 4L3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7" />);
 export const IconFit = (p: P) =>
   base(
     p,

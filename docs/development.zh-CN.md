@@ -29,6 +29,8 @@ cargo test --lib ltr_probe -- --ignored --nocapture
 cargo test --lib loopback_captures_tone -- --ignored --nocapture
 # Windows：控制端的麦克风写进 Steam Streaming Microphone（这台电脑上要有它），从它的录音端录回 1 kHz 的声音
 cargo test --lib mic_reaches_steam_streaming_microphone -- --ignored --nocapture
+# 经 airhand-dock 插上、拔掉一个虚拟的 Xbox 360 手柄（Windows 要装好 usbip-win2；Linux 要 root 或者能用 /dev/uinput）
+cargo test --lib plugs_a_virtual_gamepad -- --ignored --nocapture
 # macOS 14.2+ / Linux（PipeWire、pactl）：检查强退后的清理、断开和转发期间卸载
 cargo test --lib native_mic_cleanup -- --ignored --nocapture
 # Windows：列出现在的显示器、哪些是虚拟显示器、本机主显示器的分辨率（只读，不改显示设置）
@@ -81,7 +83,8 @@ cargo test --lib clipfiles -- --ignored --test-threads=1
 ## 调试工具
 
 ```bash
-# client/：直接进入控制端的调试构建；AIRHAND_LOG 控制日志级别
+# client/：只当控制端的调试构建：直接打开控制台，不启动本机的被控端（免得和下面的 headless_host 抢同一个控制码）；
+# AIRHAND_LOG 控制日志级别
 AIRHAND_DEV_CONTROLLER=1 AIRHAND_LOG=debug npm run tauri dev
 # client/：音画同步实测（被控端播放闪白 + 短音，用法见脚本开头）
 node scripts/measure-avsync.mjs <控制码> [配对码]

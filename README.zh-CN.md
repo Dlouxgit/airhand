@@ -19,7 +19,7 @@ Airhand 是一个**高性能、低延迟**的远程桌面：画面用 GPU 硬件
 
 从采集到显示，每一环都为低延迟设计：
 
-- **硬件编解码**：被控端用 GPU 硬件编码（NVENC / Quick Sync / AMF、VideoToolbox、MediaCodec），低延迟模式、无 B 帧；控制端用 GPU 解码（WebCodecs / MediaCodec）。实测 4K 屏输出 1080p 时，硬件 AV1 编码每帧约 7 ms（RTX 显卡）
+- **硬件编解码**：被控端用 GPU 硬件编码（Windows Media Foundation NVENC / Quick Sync / AMF、macOS VideoToolbox、Linux GStreamer VA-API / NVENC、Android MediaCodec），低延迟模式、无 B 帧；控制端用 GPU 解码（WebCodecs / MediaCodec）。实测 4K 屏输出 1080p 时，硬件 AV1 编码每帧约 7 ms（RTX 显卡）
 - **最好的格式**：按 AV1 > HEVC > H.264 自动选用双方都支持的、压缩率最高的格式；缩放和颜色转换用 SIMD，缓冲区全部复用
 - **延迟不堆积**：被控端限制在途字节（≈ 码率 ×（RTT + 50 ms）），网络慢时跳到最新一帧；码率每次确认都按量到的排队时延和带宽调整，几百毫秒内降下来，恢复后逐步回升
 - **直连**：两端在中转之外打洞直连（同一个局域网、或者 NAT 不是对称型时），画面、声音不再绕道服务器；自动选延迟低的那条路，直连断了马上回到中转，会话不断
@@ -43,6 +43,7 @@ Airhand 是一个**高性能、低延迟**的远程桌面：画面用 GPU 硬件
 - **Android**：在手机上用触控板或触屏的方式控制电脑、手机，也能共享自己的屏幕让别人协助（对方第一次连接时要输入手机上显示的配对码，有设备连上来时会提醒你）；在电视上用遥控器看画面
 - **iPhone / iPad**：和 Android 一样控制电脑、手机（触控板 / 触屏手势、键盘、外接鼠标，iPad 上可以锁定指针、游戏按键），也能用系统的屏幕广播共享自己的屏幕（只能被看：iOS 不允许别的应用操作本机）
 - **声音**：被控端的系统声音同步到控制端（Opus + 自适应抖动缓冲），看视频时可以打开音画同步。反过来，控制端的麦克风可以转发给 Windows、macOS 14.2+ 和 Linux（PipeWire）被控端，供那里的会议软件和语音输入使用。Mac 和 Linux 会在转发期间提供一个 **Airhand Microphone** 录音设备
+- **手柄**：控制端接着的手柄（桌面和网页控制台、Android 手机和电视、iPhone / iPad）经 [airhand-dock](https://github.com/sqlpxc/airhand-dock) 作为有线 Xbox 360 手柄插到 Windows、Linux 被控端上，所有游戏看到的都是真手柄，游戏的震动也传回你的手柄。手机上的游戏按键也可以是屏幕上的手柄。Windows 被控端要用 [usbip-win2](https://github.com/vadimgrn/usbip-win2) 驱动，Airhand 的安装包里带着，安装时会问要不要装。[详情](docs/usage.zh-CN.md#手柄)
 - **实用工具**：剪贴板双向同步（文字，以及文件、文件夹：粘贴时才传）、以键盘输入方式发送剪贴板、系统快捷键（Win、Alt+Tab、Ctrl+Shift+Esc……）、多显示器（可以同时显示、同时操作对方的几个显示器，也可以每个显示器单独一个窗口，放到本机的各个显示器上全屏）、全屏时锁定键盘、画质预设
 - **默认安全**：会话端到端加密，中转服务器看不到画面和键盘输入；第一次连接要输入对方托盘里的配对码（不经过服务器），之后认得出对方的身份；TLS 1.3 + 证书指纹固定，控制码防暴力猜测；被控端随时能看到谁连着，一键断开
 - **不留痕迹**：被控端只有一个托盘图标，不启动 WebView；要保存的东西都在一个 `config.toml` 里，其余运行时文件退出时删除；[卸载](docs/usage.zh-CN.md#卸载)后什么都不剩（Windows 用卸载程序，虚拟显示器驱动删不删由你选；macOS 在菜单里选“卸载 Airhand…”，Linux 两条命令）
@@ -55,7 +56,7 @@ Airhand 是一个**高性能、低延迟**的远程桌面：画面用 GPU 硬件
 |---|:-:|:-:|---|
 | Windows 10 / 11 | ✅ | ✅ | 需要安装，为所有用户安装时被控端作为系统服务运行 |
 | macOS 13+ | ✅ | ✅ | 被控端需要“屏幕与系统录音”和“辅助功能”权限 |
-| Linux | ✅ | ✅ | 被控端只支持 X11 桌面，目前只有软件编码 |
+| Linux | ✅ | ✅ | 被控端只支持 X11 桌面，支持基于 GStreamer 的 VA-API / NVENC 硬件编码（自动回退 OpenH264） |
 | Android 7+ 手机 / 平板 | ✅ | ✅ | 开启无障碍服务后才能被操作，否则只能被看；控制端同一时间连一台 |
 | Android TV / Google TV | — | 只看画面 | 全部用遥控器操作 |
 | iOS / iPadOS 17+ | 只能被看 | ✅ | 共享本机用系统的屏幕广播；iOS 不允许别的应用操作本机 |
@@ -127,13 +128,13 @@ npm run tauri build
 | macOS | `macos/Airhand.app`、`dmg/Airhand_<版本>_<架构>.dmg` |
 | Linux | `deb/Airhand_<版本>_amd64.deb` |
 
-装好之后也可以在 [`config.toml`](docs/usage.zh-CN.md#配置文件) 里修改服务器地址和指纹。Android APK 的构建见[构建 → Android](docs/building.zh-CN.md#androidapk)。
+装好之后也可以在控制台里修改服务器地址和指纹（点标签栏右边的服务器状态，马上生效），或者改 [`config.toml`](docs/usage.zh-CN.md#配置文件)。Android APK 的构建见[构建 → Android](docs/building.zh-CN.md#androidapk)。
 
 ### 3. 连接
 
 1. 两台电脑都装上 Airhand（Windows 运行安装程序，为所有用户安装需要管理员权限，也可以仅为自己安装，只是不能控制锁屏和 UAC；macOS 第一次打开时按提示授予权限）
 2. 在**被控**的电脑上右键托盘图标（macOS 是单击菜单栏图标），看到 6 位**控制码**
-3. 在**你自己**的电脑上，从托盘菜单选择**打开控制台**（macOS / Linux 是**切换为控制端**），输入控制码。第一次连接这台电脑时还要输入它托盘菜单里的 6 位**配对码**，之后就不用了
+3. 在**你自己**的电脑上，从托盘菜单选择**打开控制台**，输入控制码（控制台开着时本机照样能被控制）。第一次连接这台电脑时还要输入它托盘菜单里的 6 位**配对码**，之后就不用了
 
 完整的使用说明见[使用指南](docs/usage.zh-CN.md)。
 

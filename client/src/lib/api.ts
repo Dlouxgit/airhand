@@ -145,6 +145,29 @@ export interface AppInfo {
   configPath?: string | null;
 }
 
+/** 中转服务器的设置（桌面版，与 Rust 的 config::ServerConfig 对应） */
+export interface ServerConfig {
+  /** 现在用的服务器地址 host:port */
+  server: string;
+  /** 固定的证书指纹（64 位小写十六进制）；"" = 不固定，第一次连接时记住服务器的证书 */
+  fingerprint: string;
+  /** 没有固定指纹时，第一次连上这个服务器时记住的证书指纹（还没连上过时为 null） */
+  remembered: string | null;
+  /** 编译进程序的地址和指纹（恢复默认用） */
+  defaultServer: string;
+  defaultFingerprint: string;
+}
+
+/** 桌面版：在控制台里改中转服务器的设置（网页版的服务器由部署时的环境变量决定，不能在页面里改） */
+export interface ServerSettings {
+  get(): Promise<ServerConfig>;
+  /**
+   * 保存（写进 config.toml），本机的被控端和控制台马上用新的设置重新连接：和控制台之间的连接会断开一下，
+   * 会话自己重试。返回换好之后的设置
+   */
+  set(server: string, fingerprint: string): Promise<ServerConfig>;
+}
+
 /** 更新通道（与 Rust 的 update::Channel 对应）：正式版（默认）/ 也升级到预发布版（-rc.N） */
 export type UpdateChannel = "stable" | "prerelease";
 
@@ -299,6 +322,13 @@ export type MicState = "unsupported" | "noDevice" | "ready" | "busy" | "failed" 
  */
 export type PrivacyState = "unavailable" | "notAllowed" | "off" | "starting" | "on" | "failed";
 
+/**
+ * 被控端能不能接本机的手柄（airhand_proto::session::GamepadSupport）：unsupported = 那个平台不支持（macOS），
+ * noDriver = 缺驱动（Windows 没装 usbip-win2，Linux 没有 vhci-hcd / uinput），noPermission = Linux 上不能用 /dev/uinput，
+ * failed = 插不上（下次用手柄时再试）。
+ */
+export type GamepadSupport = "unsupported" | "noDriver" | "noPermission" | "ready" | "failed";
+
 /** 系统操作（手机的导航键等），与 airhand_proto::session::SystemAction 对应 */
 export type SystemAction =
   | "back"
@@ -357,6 +387,10 @@ export type SessionEvent =
   | { type: "mic"; state: MicState; detail: string | null }
   /** 被控端的防窥模式：会话开始时一次，之后有变化再来；对方不支持（Linux、手机、版本旧）时没有。detail：没能打开的原因 */
   | { type: "privacy"; state: PrivacyState; detail: string | null }
+  /** 被控端能不能接本机的手柄：会话开始时一次，之后有变化再来；对方不能接（手机、版本旧）时没有。detail：出错时的技术信息 */
+  | { type: "gamepad"; state: GamepadSupport; detail: string | null }
+  /** 游戏让第 pad 个手柄震动：大马达、小马达 0-255，照着震到下一次；都是 0 是停下 */
+  | { type: "rumble"; pad: number; large: number; small: number }
   /** 被控端复制了文件（只有网页版会收到；桌面版直接放进本机剪贴板）：要内容时用 remoteList / remoteRead 取 */
   | { type: "clipboardFiles"; clip: number; items: FileEntry[] }
   /** 剪贴板里的文件传不了（被控端那边的、这边的）：哪个文件、为什么 */
@@ -380,7 +414,24 @@ export type InputEvent =
   /** 触摸点（只发给能接收触摸的被控端；控制台用鼠标，不发） */
   | { type: "touch"; id: number; phase: TouchPhase; x: number; y: number }
   | { type: "system"; action: SystemAction }
-  | { type: "releaseAll" };
+  | { type: "releaseAll" }
+  /**
+   * 第 pad 个手柄现在的样子（同 XInput 的 XINPUT_GAMEPAD）：buttons 是 XInput 的位，扳机 0-255，摇杆 -32768..32767、
+   * Y 向上为正。是 0 的可以不写。只发给说了能接手柄的被控端（见 gamepad.ts）
+   */
+  | {
+      type: "gamepad";
+      pad: number;
+      buttons?: number;
+      leftTrigger?: number;
+      rightTrigger?: number;
+      leftX?: number;
+      leftY?: number;
+      rightX?: number;
+      rightY?: number;
+    }
+  /** 第 pad 个手柄拔掉了：被控端拔掉对应的虚拟手柄 */
+  | { type: "gamepadRemoved"; pad: number };
 
 /** 对会话的操作，与 airhand_link::controller::Command 对应（JSON 以 cmd 区分） */
 export type Command =
@@ -444,8 +495,6 @@ export interface Backend {
   command(c: Command): Promise<void>;
   /** 读取本机剪贴板文本（用于"作为按键输入"） */
   localClipboardText(): Promise<string>;
-  /** 切换到被控端（只有桌面版） */
-  switchToHost(): Promise<void>;
   /** 切换界面语言（桌面版同时作用于托盘菜单） */
   setLanguage(lang: Lang): Promise<void>;
   /** 语言被切换（包括在托盘菜单里切换） */
@@ -491,6 +540,8 @@ export interface Backend {
   readonly frame: WindowFrame | null;
   /** 自动更新（只有桌面版；网页控制台随 Docker 镜像更新） */
   readonly updates?: Updates;
+  /** 改中转服务器的设置（只有桌面版） */
+  readonly serverSettings?: ServerSettings;
 }
 
 /** 无边框窗口的操作。拖动和双击最大化由 Tauri 按 data-tauri-drag-region 处理 */
@@ -502,7 +553,7 @@ export interface WindowFrame {
   onResized(cb: () => void): () => void;
   /** 请求关闭：和点系统的关闭按钮、Alt+F4 一样，先经过 onCloseRequested */
   close(): Promise<void>;
-  /** 直接关闭，不再询问（关闭控制台 = 回到被控端模式） */
+  /** 直接关闭，不再询问（关闭控制台 = 断开所有会话；本机的被控端不受影响） */
   destroy(): Promise<void>;
   /** 用户要关闭窗口：回调返回 false 时先不关（界面询问之后再调用 destroy）。返回取消订阅的函数 */
   onCloseRequested(cb: () => boolean): () => void;

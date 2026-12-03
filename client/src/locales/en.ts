@@ -35,9 +35,24 @@ const en: Record<MsgKey, Msg> = {
   "server.retryLater": "Will retry automatically",
   "server.unpinned": "Trust on first use",
   "server.unpinnedHint": "No certificate fingerprint configured: the server's certificate was remembered on the first connection, and a different one is refused.",
+  "server.edit": "Change",
+  "server.editHint": "Change the server address and certificate fingerprint",
+  "server.fingerprint": "Certificate fingerprint",
+  "server.optional": "optional",
+  "server.fingerprintPlaceholder": "SHA-256 fingerprint printed in the server log",
+  "server.invalidAddress": "Use host:port, e.g. relay.example.com:4433 (put IPv6 addresses in brackets)",
+  "server.invalidFingerprint": "The fingerprint must be 64 hex digits (colons and spaces are allowed)",
+  "server.pinnedHint": "Only this certificate is accepted: if the server's certificate doesn't match, Airhand refuses to connect, so nobody can impersonate the server",
+  "server.unpinnedEditHint": "Empty: the server's certificate is remembered on the first connection, and a different one is refused later",
+  "server.remembered": "Certificate remembered on the first connection",
+  "server.pinRemembered": "Pin it",
+  "server.applyHint": "After saving, this computer reconnects to the server with the new settings right away, ending ongoing remote control (both controlling other computers and being controlled). On a different server, this computer gets a new control code from it",
+  "server.useDefault": "Restore defaults",
+  "server.useDefaultHint": "Fill in the server address and fingerprint built into the program",
+  "server.save": "Save",
 
   "menu.title": "Settings",
-  "menu.version": "v{version} · Controller mode",
+  "menu.version": "v{version} · Desktop console",
   "menu.versionWeb": "v{version} · Web console",
   "menu.name": "This computer",
   "menu.nameHintWeb": "The name remote computers see for this console (AIRHAND_NAME)",
@@ -46,8 +61,6 @@ const en: Record<MsgKey, Msg> = {
   "menu.configHint": "Settings and My devices are saved in this file",
   "menu.copy": "Copy",
   "menu.copied": "Copied",
-  "menu.toHost": "Switch to host",
-  "menu.toHostHint": "Close the console and let others control this computer",
   "menu.shortcuts": "Keyboard shortcuts",
   "menu.shortcutsHint": "Available when you're not controlling a remote computer",
   "shortcut.newTab": "New connection",
@@ -89,12 +102,8 @@ const en: Record<MsgKey, Msg> = {
 
   "confirm.close.title": "Close the console?",
   "confirm.close.body": (p) =>
-    `${p.n} remote ${plural(p.n, "connection", "connections")} will be disconnected, and this computer goes back to host mode.`,
+    `${p.n} remote ${plural(p.n, "connection", "connections")} will be disconnected. This computer can still be controlled.`,
   "confirm.close.ok": "Disconnect and close",
-  "confirm.toHost.title": "Switch to host?",
-  "confirm.toHost.body": (p) =>
-    `${p.n} remote ${plural(p.n, "connection", "connections")} will be disconnected and the console will close.`,
-  "confirm.toHost.ok": "Disconnect and switch",
   "confirm.cancel": "Cancel",
 
   "connect.title": "Connect to a remote computer",
@@ -214,6 +223,8 @@ const en: Record<MsgKey, Msg> = {
   "session.micOn": "Microphone (sending to the remote computer)",
   "session.privacy": "Privacy mode",
   "session.privacyOn": "Privacy mode (the remote monitors are blank)",
+  "session.gamepad": "Gamepads",
+  "session.gamepadOn": "Gamepads (plugged into the remote computer)",
   "session.mouse": "Mouse: {mode}",
   "session.mouseLocked": "The mouse is locked to the picture. Hold Esc to free it",
   "session.clickToLock": "Click the picture to lock the mouse",
@@ -307,6 +318,18 @@ const en: Record<MsgKey, Msg> = {
   // The remote computer is a Mac: its displays are blanked and covered, no virtual display (see client/src-tauri/src/host/virtual_display/curtain.rs)
   "privacy.offMac": "Blanks all of the remote Mac's displays and disables its keyboard, mouse and trackpad, so only you can see and control it. Turns off by itself after you disconnect",
   "privacy.startingMac": "Turning on",
+  "gamepad.send": "Plug gamepads into the remote computer",
+  "gamepad.ready": "Each gamepad connected here shows up on the remote computer as an Xbox 360 controller while you're viewing this connection. Games can make it vibrate",
+  "gamepad.noDriverWindows": "The remote computer needs the gamepad driver usbip-win2: run the Airhand installer there again and choose to install it (or get it from github.com/vadimgrn/usbip-win2/releases). No need to restart Airhand",
+  "gamepad.noDriverLinux": "The remote computer has neither uinput nor vhci-hcd: run sudo modprobe uinput there",
+  "gamepad.noPermission": "Airhand on the remote computer can't use /dev/uinput: install Steam's controller rules (steam-devices) or add the udev rule from the Airhand docs",
+  "gamepad.failed": "The remote computer couldn't plug in a virtual gamepad ({detail}). It tries again when you use the gamepad",
+  "gamepad.unsupported": "The remote computer can't take gamepads",
+  "gamepad.unsupportedMac": "The remote is a Mac: macOS doesn't allow virtual gamepads",
+  "gamepad.pads": "Gamepads connected here",
+  "gamepad.pad": "{n}. {name}",
+  "gamepad.noRumble": "(can't vibrate)",
+  "gamepad.note": "Gamepads go to the connection you're viewing. Buttons of Xbox, PlayStation, Switch Pro and other gamepads map to the Xbox positions",
   "privacy.unavailableMac": "Not available on the remote Mac: someone at that Mac has to allow Airhand in System Settings → Privacy & Security → Accessibility first (it's needed to block its keyboard and mouse)",
 
   "combo.winStart": "Start menu (Win)",
@@ -350,6 +373,7 @@ const en: Record<MsgKey, Msg> = {
   "notice.noOpus": "This computer can't decode Opus, so remote sound can't be played",
   "notice.fileError": "Couldn't transfer “{name}”: {reason}",
   "notice.filesUnsupported": "The remote Airhand is too old to transfer files through the clipboard",
+  "notice.gamepadUnavailable": "The gamepad isn't sent to the remote computer: {reason}",
   "fileError.notFound": "it's gone (deleted or renamed)",
   "fileError.denied": "permission denied",
   "fileError.changed": "it changed after it was copied, copy it again",
@@ -374,7 +398,7 @@ const en: Record<MsgKey, Msg> = {
     "The console needs WebCodecs video decoding. Please use a recent version of Chrome, Edge, Safari or Firefox.",
 
   "problem.serverUnreachable": "Can't connect to the server: {detail}",
-  "problem.certMismatch": "The server certificate doesn't match the pinned fingerprint (or the one remembered on the first connection). Someone may be intercepting the connection. If the server really got a new certificate, update the fingerprint or forget the remembered one (server_fp / [server_trust] in config.toml; AIRHAND_SERVER_FP / server-trust.txt for the web console)",
+  "problem.certMismatch": "The server certificate doesn't match the pinned fingerprint (or the one remembered on the first connection). Someone may be intercepting the connection. If the server really got a new certificate, enter its new fingerprint (on the desktop, click the server status on the right of the tab bar, or delete the remembered [server_trust] in config.toml; AIRHAND_SERVER_FP / server-trust.txt for the web console)",
   "problem.incompatible": (p) =>
     Number(p.server) > Number(p.client)
       ? "Incompatible with the server: the server is newer, please update Airhand"

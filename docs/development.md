@@ -29,6 +29,8 @@ cargo test --lib ltr_probe -- --ignored --nocapture
 cargo test --lib loopback_captures_tone -- --ignored --nocapture
 # Windows: the controller's microphone into Steam Streaming Microphone (needs it on this computer), recorded back as a 1 kHz tone
 cargo test --lib mic_reaches_steam_streaming_microphone -- --ignored --nocapture
+# a virtual Xbox 360 gamepad plugged and unplugged through airhand-dock (Windows: needs usbip-win2; Linux: root or access to /dev/uinput)
+cargo test --lib plugs_a_virtual_gamepad -- --ignored --nocapture
 # macOS 14.2+ / Linux with PipeWire and pactl: crash recovery, disconnect and uninstall during forwarding
 cargo test --lib native_mic_cleanup -- --ignored --nocapture
 # Windows: list the current displays, which ones are virtual, and the main monitor's mode (read-only, changes nothing)
@@ -82,7 +84,8 @@ cargo test --lib clipfiles -- --ignored --test-threads=1
 ## Debugging tools
 
 ```bash
-# client/: debug build that starts straight in controller mode; AIRHAND_LOG sets the log level
+# client/: controller-only debug build: opens the console right away and doesn't start this computer's host
+# (so it doesn't fight the headless_host below over the same control code); AIRHAND_LOG sets the log level
 AIRHAND_DEV_CONTROLLER=1 AIRHAND_LOG=debug npm run tauri dev
 # client/: A/V sync measurement (the host plays a white flash + short beep; usage at the top of the script)
 node scripts/measure-avsync.mjs <control-code> [pairing-code]
