@@ -1120,6 +1120,7 @@ pub fn run() {
                 }
                 watch_permissions(hub.clone());
                 login_item_startup(hub.clone());
+                watch_login_item(hub.clone());
             }
 
             // 状态（或界面语言）变化 → 刷新托盘 / 通知主窗口
@@ -1307,8 +1308,7 @@ fn start_service_link(_app: &AppHandle, _hub: &StatusHub) -> Hosting {
     unreachable!("the host only runs as a service on Windows")
 }
 
-/// macOS：用户在系统设置里授予 / 收回权限、打开 / 关掉登录时自动启动时刷新托盘菜单
-/// （菜单里有未授权的提示、登录时自动启动的勾选）。
+/// macOS：用户在系统设置里授予 / 收回权限时刷新托盘菜单。
 #[cfg(target_os = "macos")]
 fn watch_permissions(hub: StatusHub) {
     tauri::async_runtime::spawn(async move {
@@ -1325,6 +1325,18 @@ fn watch_permissions(hub: StatusHub) {
                 last = now;
                 hub.send_modify(|_| {});
             }
+        }
+    });
+}
+
+/// macOS：系统设置里的登录项可能在 App 外被修改，需要定期刷新菜单。
+/// SMAppService.status() 会让 backgroundtaskmanagementd 读取 App 可执行文件，
+/// 因此不能和权限一起每两秒查询。菜单内的切换仍会立即更新状态。
+#[cfg(target_os = "macos")]
+fn watch_login_item(hub: StatusHub) {
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(5 * 60)).await;
             // 问系统要几毫秒到几十毫秒（XPC），不占用异步运行时的线程
             let Ok(item) = tokio::task::spawn_blocking(login_item::state).await else {
                 continue;
