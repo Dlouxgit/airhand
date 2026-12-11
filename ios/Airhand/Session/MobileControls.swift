@@ -148,23 +148,30 @@ private final class MouseControlButton: UIControl {
 
 private final class ScrollControlView: UIView {
     var onWheel: (Int) -> Void = { _ in }
-    private let up = UIButton(type: .system)
-    private let down = UIButton(type: .system)
+    private let up = UIImageView(image: UIImage(systemName: "chevron.up"))
+    private let down = UIImageView(image: UIImage(systemName: "chevron.down"))
+    private let thumb = UIView()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = UIColor(white: 0.18, alpha: 1)
         layer.cornerRadius = 16
-        for (button, icon) in [(up, "chevron.up"), (down, "chevron.down")] {
-            button.setImage(UIImage(systemName: icon), for: .normal)
-            button.tintColor = .white
-            addSubview(button)
+        for icon in [up, down] {
+            icon.tintColor = .white
+            icon.contentMode = .scaleAspectFit
+            addSubview(icon)
         }
-        up.accessibilityLabel = L.t("game_wheel_up")
-        down.accessibilityLabel = L.t("game_wheel_down")
-        up.addTarget(self, action: #selector(scrollUp), for: .touchUpInside)
-        down.addTarget(self, action: #selector(scrollDown), for: .touchUpInside)
-        addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(scroll(_:))))
+        thumb.backgroundColor = UIColor(white: 0.82, alpha: 1)
+        thumb.layer.cornerRadius = 4
+        addSubview(thumb)
+        isAccessibilityElement = true
+        accessibilityLabel = L.t("mobile_scroll")
+        accessibilityTraits = .adjustable
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(scroll(_:)))
+        let tap = UITapGestureRecognizer(target: self, action: #selector(tap(_:)))
+        tap.require(toFail: pan)
+        addGestureRecognizer(pan)
+        addGestureRecognizer(tap)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -172,19 +179,33 @@ private final class ScrollControlView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         if bounds.width > bounds.height {
-            up.frame = CGRect(x: 0, y: 0, width: bounds.width / 2, height: bounds.height)
-            down.frame = CGRect(x: bounds.width / 2, y: 0, width: bounds.width / 2, height: bounds.height)
+            up.frame = CGRect(x: bounds.width / 4 - 10, y: (bounds.height - 20) / 2, width: 20, height: 20)
+            down.frame = CGRect(x: bounds.width * 3 / 4 - 10, y: (bounds.height - 20) / 2, width: 20, height: 20)
+            thumb.frame = CGRect(x: bounds.midX - 4, y: bounds.midY - 4, width: 8, height: 8)
         } else {
-            up.frame = CGRect(x: 0, y: 0, width: bounds.width, height: bounds.height / 2)
-            down.frame = CGRect(x: 0, y: bounds.height / 2, width: bounds.width, height: bounds.height / 2)
+            up.frame = CGRect(x: (bounds.width - 20) / 2, y: 9, width: 20, height: 20)
+            down.frame = CGRect(x: (bounds.width - 20) / 2, y: bounds.height - 29, width: 20, height: 20)
+            thumb.frame = CGRect(x: bounds.midX - 4, y: bounds.midY - 4, width: 8, height: 8)
         }
     }
 
-    @objc private func scrollUp() { UIImpactFeedbackGenerator(style: .light).impactOccurred(); onWheel(120) }
-    @objc private func scrollDown() { UIImpactFeedbackGenerator(style: .light).impactOccurred(); onWheel(-120) }
+    override func accessibilityIncrement() { onWheel(120) }
+    override func accessibilityDecrement() { onWheel(-120) }
+
+    @objc private func tap(_ gesture: UITapGestureRecognizer) {
+        let point = gesture.location(in: self)
+        let upHalf = bounds.width > bounds.height ? point.x < bounds.midX : point.y < bounds.midY
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        onWheel(upHalf ? 120 : -120)
+    }
 
     @objc private func scroll(_ gesture: UIPanGestureRecognizer) {
+        if gesture.state == .ended || gesture.state == .cancelled {
+            backgroundColor = UIColor(white: 0.18, alpha: 1)
+            return
+        }
         guard gesture.state == .began || gesture.state == .changed else { return }
+        backgroundColor = UIColor(white: 0.3, alpha: 1)
         let dy = gesture.translation(in: self).y
         gesture.setTranslation(.zero, in: self)
         let units = Int(dy * 9)
