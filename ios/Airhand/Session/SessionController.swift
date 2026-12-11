@@ -161,6 +161,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
     private let inputPage = InputPageState()
     private let game = GameLayerView()
     private let menuButton = FloatingMenuButton()
+    private let mobileControls = MobileControlsView()
     private var overlayHost: UIHostingController<SessionOverlay>!
     private var bannerHost: UIHostingController<SessionBanner>!
     private var navHost: UIHostingController<NavKeysBar>?
@@ -289,6 +290,19 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
 
         menuButton.onTap = { [weak self] in self?.openMenu() }
         view.addSubview(menuButton)
+        mobileControls.mouseButton = { [weak self] button, down in
+            guard let self, self.session.phase == .live, !self.session.viewOnly else { return }
+            if down && !self.relative { self.move(self.gestures.cursorX, self.gestures.cursorY) }
+            self.session.input([Input.button(button, down)])
+        }
+        mobileControls.wheel = { [weak self] dy in
+            guard let self, self.session.phase == .live, !self.session.viewOnly else { return }
+            self.session.input([Input.wheel(0, dy)])
+        }
+        mobileControls.keyboard = { [weak self] in self?.setKeyboard(true) }
+        mobileControls.menu = { [weak self] in self?.openMenu() }
+        mobileControls.isHidden = true
+        view.addSubview(mobileControls)
 
         bannerHost = UIHostingController(rootView: SessionBanner(session: session, app: app))
         bannerHost.view.backgroundColor = .clear
@@ -431,6 +445,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         super.viewWillDisappear(animated)
         game.releaseAll()
         releaseKeys()
+        mobileControls.releaseMouseButtons()
         onScreen = false
         gamepadsChanged()
     }
@@ -476,13 +491,19 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         let live = session.phase == .live
         let hide = live && ui.hasVideo
         overlayHost.view.isHidden = hide
-        menuButton.isHidden = !live
+        let showControls = live && UIDevice.current.userInterfaceIdiom == .phone && !session.os.isPhone
+            && !keyField.isFirstResponder && keyboardHeight == 0
+        if !showControls { mobileControls.releaseMouseButtons() }
+        mobileControls.isHidden = !showControls
+        menuButton.isHidden = !live || showControls
+        view.setNeedsLayout()
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         let b = view.bounds
         overlayHost.view.frame = b
+        mobileControls.layoutIn(b, safeBottom: view.safeAreaInsets.bottom, compact: b.width > b.height)
         game.frame = availableRect()
         game.setNeedsLayout()
         menuButton.layoutIn(b.inset(by: view.safeAreaInsets))
@@ -500,6 +521,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
     private func availableRect() -> CGRect {
         var r = view.bounds
         r.size.height -= keyboardHeight
+        if !mobileControls.isHidden { r.size.height -= mobileControls.frame.height }
         if let nav = navHost, !nav.view.isHidden { r.size.height -= 52 + (keyboardHeight > 0 ? 0 : view.safeAreaInsets.bottom) }
         return r
     }
@@ -872,6 +894,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
             setInputPage(0)
             becomeFirstResponder()
         }
+        updateOverlay()
     }
 
     /// 键盘那里换成快捷键面板（1）或者系统键盘（0）。面板和刚才的系统键盘一样高，横屏时也不会盖住大半个画面
@@ -917,6 +940,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         if inputPage.selected == 0, h > 0 { systemKeyboardHeight = h }
         if h == keyboardHeight { return }
         keyboardHeight = h
+        updateOverlay()
         // 打字的时候游戏按键收起来（画面缩到键盘上面了，按钮挤在一起也按不准）
         game.isHidden = h > 0
         UIView.animate(withDuration: 0.25) {
