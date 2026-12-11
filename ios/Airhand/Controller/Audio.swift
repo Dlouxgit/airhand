@@ -94,7 +94,7 @@ final class AudioIO {
             return
         }
         if mic {
-            try s.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetoothHFP, .allowBluetoothA2DP])
+            try s.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetooth, .allowBluetoothA2DP])
         } else {
             try s.setCategory(.playback, mode: .default, options: [])
         }
