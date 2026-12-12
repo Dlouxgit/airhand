@@ -181,6 +181,7 @@ final class RemoteSession {
         main {
             guard self.phase != .closed || p == .closed else { return }
             self.phase = p
+            if !p.isActive { self.decoder.release() }
             self.onPhase?(p)
         }
     }

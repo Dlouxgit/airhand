@@ -436,7 +436,6 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         overlayHost.didMove(toParent: self)
 
         gestures.out = self
-        session.decoder.onFirstFrame = { [weak self] in DispatchQueue.main.async { self?.ui.hasVideo = true; self?.updateOverlay() } }
         session.onCursor = { [weak self] c in self?.cursorChanged(c) }
 
         let hover = UIHoverGestureRecognizer(target: self, action: #selector(hover(_:)))
@@ -507,7 +506,12 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         if UIDevice.current.userInterfaceIdiom == .phone, let portrait = orientationPortrait {
             view.window?.windowScene?.requestGeometryUpdate(.iOS(interfaceOrientations: portrait ? .portrait : .landscape)) { _ in }
         }
-        session.decoder.setLayer(video.displayLayer)
+        session.decoder.setLayer(video.displayLayer) { [weak self] state in
+            DispatchQueue.main.async {
+                self?.ui.frameState = state
+                self?.updateOverlay()
+            }
+        }
         becomeFirstResponder()
         onScreen = true
         gamepadsChanged()
@@ -608,9 +612,9 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
     }
 
     private func updateOverlay() {
-        let live = session.phase == .live
-        let hide = live && ui.hasVideo
-        overlayHost.view.isHidden = hide
+        let live = session.phase == .live && ui.frameState == .live
+        video.isHidden = !session.phase.isActive
+        overlayHost.view.isHidden = live
         let showControls = live && UIDevice.current.userInterfaceIdiom == .phone && !session.os.isPhone
             && !keyField.isFirstResponder && keyboardHeight == 0
         if !showControls { mobileControls.releaseMouseButtons() }
@@ -796,7 +800,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
     private func updateCursorLayer() {
         let c = session.cursor
         let mouse = hoverPoint != nil
-        let show = session.phase == .live && !session.os.isPhone && !relative && c.visible
+        let show = session.phase == .live && ui.frameState == .live && !session.os.isPhone && !relative && c.visible
             && (gestures.mode == .trackpad || mouse) && (!c.inFrame || app.settings.localCursor)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -1327,7 +1331,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
 /// 远程画面上界面层的状态（SwiftUI 部分观察）
 @Observable
 final class SessionUIState {
-    var hasVideo = false
+    var frameState: VideoPresentation.State = .empty
     /// 菜单里选的操作方式（电脑）：trackpad / touch；nil = 按设置
     var mode: String?
     var effectiveMode = "trackpad"

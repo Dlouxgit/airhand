@@ -10,8 +10,10 @@ struct SessionOverlay: View {
     let close: () -> Void
 
     var body: some View {
+        let frozen = ui.frameState == .frozen && session.phase.isActive
+        let dim = session.phase == .live ? 0.35 : 0.8
         ZStack {
-            Color.black.opacity(session.phase == .live ? 0.35 : 0.8).ignoresSafeArea()
+            Color.black.opacity(frozen ? 0.12 : dim).ignoresSafeArea()
             VStack(spacing: 18) {
                 switch session.phase {
                 case .connecting:
@@ -19,6 +21,7 @@ struct SessionOverlay: View {
                     button(L.t("cancel"), close)
                 case .live:
                     spinner(L.t("session_waiting_video"))
+                    if frozen { button(L.t("disconnect"), close) }
                 case .reconnecting:
                     spinner(L.t("session_reconnecting"))
                     button(L.t("disconnect"), close)
@@ -39,7 +42,9 @@ struct SessionOverlay: View {
                     EmptyView()
                 }
             }
-            .padding(32)
+            .padding(frozen ? 20 : 32)
+            .background(.black.opacity(frozen ? 0.82 : 0), in: RoundedRectangle(cornerRadius: 18))
+            .padding(.horizontal, frozen ? 12 : 0)
             .frame(maxWidth: 460)
         }
         .preferredColorScheme(.dark)

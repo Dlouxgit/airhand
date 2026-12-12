@@ -37,6 +37,42 @@ final class VideoPacket {
     var length: Int { data.count - offset }
 }
 
+/// 只在解码队列使用。保留最后送显的一个解码帧，重连或回到前台时可直接重放。
+final class VideoPresentation {
+    enum State { case empty, frozen, live }
+
+    private var lastFrame: CMSampleBuffer?
+    private(set) var generation = 0
+    private(set) var state: State = .empty
+    var onState: ((State) -> Void)?
+
+    func waitForFrame(replay: (CMSampleBuffer) -> Void) {
+        generation &+= 1
+        if let lastFrame { replay(lastFrame) }
+        state = lastFrame == nil ? .empty : .frozen
+        onState?(state)
+    }
+
+    func present(_ frame: CMSampleBuffer, generation: Int, enqueue: (CMSampleBuffer) -> Void) {
+        // 音画同步可能延后送显，旧流的延迟回调不能覆盖重连后的画面。
+        guard generation == self.generation else { return }
+        enqueue(frame)
+        lastFrame = frame
+        if state != .live {
+            state = .live
+            onState?(.live)
+        }
+    }
+
+    func clear() {
+        generation &+= 1
+        lastFrame = nil
+        state = .empty
+        onState?(.empty)
+        onState = nil
+    }
+}
+
 /// 硬件解码（VideoToolbox），解完马上显示（AVSampleBufferDisplayLayer，标记为立即显示，不排队等时钟）。
 ///
 /// * 低延迟模式送进解码器后确认；音画同步模式在有界等待队列里确认（主动等待不能被当成网络拥塞）；
@@ -62,9 +98,7 @@ final class VideoDecoder {
     private var decodeAvgNs: Int64 = 0
     private var feedScheduled = false
     private var failures = 0
-    /// 解出来的帧数（界面据此知道画面来了）
-    private(set) var framesShown = 0
-    var onFirstFrame: (() -> Void)?
+    private let presentation = VideoPresentation()
 
     init(sync: AvSync, requestKeyframe: @escaping () -> Void, onTooLarge: @escaping (Codec, Int, Int) -> Void) {
         self.sync = sync
@@ -81,13 +115,13 @@ final class VideoDecoder {
     }()
 
     /// 画面视图换了（出现、消失）。换了就从关键帧重新开始
-    func setLayer(_ l: AVSampleBufferDisplayLayer?) {
+    func setLayer(_ l: AVSampleBufferDisplayLayer?, onState: ((VideoPresentation.State) -> Void)? = nil) {
         queue.async {
-            if self.layer === l { return }
+            guard !self.released, self.layer !== l else { return }
             self.layer = l
+            self.presentation.onState = onState
             self.dropPending()
-            self.releaseSession()
-            self.needKey = true
+            self.waitForFrame()
             if l != nil { self.askKeyframe(force: true) }
         }
     }
@@ -100,29 +134,40 @@ final class VideoDecoder {
     /// 会话断了重连：之前排队的帧属于旧会话，丢掉（不再确认），从关键帧重新开始
     func resetStream() {
         queue.async {
+            guard !self.released else { return }
             self.pending.removeAll()
             self.pendingBytes = 0
-            self.releaseSession()
-            self.needKey = true
+            self.waitForFrame()
         }
     }
 
     /// 回到前台：系统可能已经让解码器失效了，从关键帧重新开始
     func restart() {
         queue.async {
+            guard !self.released else { return }
             self.dropPending()
-            self.releaseSession()
-            self.needKey = true
-            self.layer?.sampleBufferRenderer.flush()
+            self.waitForFrame()
             self.askKeyframe(force: true)
         }
     }
 
+    private func waitForFrame() {
+        releaseSession()
+        needKey = true
+        let renderer = layer?.sampleBufferRenderer
+        renderer?.flush()
+        presentation.waitForFrame { renderer?.enqueue($0) }
+    }
+
     func release() {
         queue.async {
+            guard !self.released else { return }
             self.released = true
             self.dropPending()
             self.releaseSession()
+            self.presentation.clear()
+            self.layer?.sampleBufferRenderer.flush(removingDisplayedImage: true, completionHandler: nil)
+            self.layer = nil
         }
     }
 
@@ -333,18 +378,19 @@ final class VideoDecoder {
         if let arr = CMSampleBufferGetSampleAttachmentsArray(sb, createIfNecessary: true) as? [NSMutableDictionary], let a = arr.first {
             a[kCMSampleAttachmentKey_DisplayImmediately] = true
         }
+        let generation = presentation.generation
         let enqueue = {
-            let r = layer.sampleBufferRenderer
-            if r.status == .failed { r.flush() }
-            r.enqueue(sb)
-            self.framesShown += 1
-            if self.framesShown == 1 { self.onFirstFrame?() }
+            self.presentation.present(sb, generation: generation) { frame in
+                let r = layer.sampleBufferRenderer
+                if r.status == .failed { r.flush() }
+                r.enqueue(frame)
+            }
         }
         if sync.enabled {
             let now = Clock.nowNs
             let due = sync.renderTimeNs(hostUs: pts, nowNs: now)
             if due - now > 2_000_000 {
-                queue.asyncAfter(deadline: .now() + .nanoseconds(Int(due - now))) { if self.layer === layer { enqueue() } }
+                queue.asyncAfter(deadline: .now() + .nanoseconds(Int(due - now))) { enqueue() }
                 return
             }
         }

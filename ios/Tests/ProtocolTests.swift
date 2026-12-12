@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 import UIKit
 @testable import Airhand
@@ -507,5 +508,49 @@ extension GestureTests {
         b.floatingButton("left", down: false)
         for o in [oa,ob] { XCTAssertEqual(o.events.filter { $0 != "move" }, ["left↓", "left↑"]) }
         XCTAssertTrue(oc.events.isEmpty)
+    }
+}
+
+final class VideoPresentationTests: XCTestCase {
+    private func frame() throws -> CMSampleBuffer {
+        var buffer: CVPixelBuffer?
+        CVPixelBufferCreate(nil, 16, 16, kCVPixelFormatType_32BGRA, nil, &buffer)
+        let image = try XCTUnwrap(buffer)
+        let format = try CMVideoFormatDescription(imageBuffer: image)
+        let timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: .zero, decodeTimeStamp: .invalid)
+        return try CMSampleBuffer(imageBuffer: image, formatDescription: format, sampleTiming: timing)
+    }
+
+    func testReconnectReplaysOnlyLastFrameUntilNewVideoArrives() throws {
+        let video = VideoPresentation()
+        let first = try frame(), last = try frame(), fresh = try frame()
+        var states: [VideoPresentation.State] = []
+        video.onState = { states.append($0) }
+        video.waitForFrame { _ in XCTFail("No frame before first connection") }
+        let old = video.generation
+        video.present(first, generation: old) { _ in }
+        video.present(last, generation: old) { _ in }
+        video.waitForFrame { XCTAssertTrue($0 === last) }
+        video.waitForFrame { XCTAssertTrue($0 === last) }
+        video.present(first, generation: old) { _ in XCTFail("Delayed frame from old stream") }
+        XCTAssertEqual(states, [.empty, .live, .frozen, .frozen])
+        video.present(fresh, generation: video.generation) { XCTAssertTrue($0 === fresh) }
+        XCTAssertEqual(states.last, .live)
+        video.present(last, generation: old) { _ in XCTFail("Stale frame after reconnect") }
+        var replayed: CMSampleBuffer?
+        video.waitForFrame { replayed = $0 }
+        XCTAssertTrue(replayed === fresh)
+    }
+
+    func testEndClearsFrozenFrameAndInvalidatesPendingPresentation() throws {
+        let video = VideoPresentation()
+        let sample = try frame()
+        video.present(sample, generation: video.generation) { _ in }
+        video.waitForFrame { _ in }
+        let old = video.generation
+        video.clear()
+        video.present(sample, generation: old) { _ in XCTFail("Frame arrived after close") }
+        video.waitForFrame { _ in XCTFail("Replayed a closed session") }
+        XCTAssertEqual(video.state, .empty)
     }
 }
