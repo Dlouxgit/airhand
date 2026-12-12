@@ -56,6 +56,8 @@ final class KeyField: UITextField, UITextFieldDelegate {
         keyboardType = .default
         returnKeyType = .default
         keyboardAppearance = .dark
+        inputAssistantItem.leadingBarButtonGroups = []
+        inputAssistantItem.trailingBarButtonGroups = []
         textColor = .clear
         tintColor = .clear
         delegate = self
@@ -362,7 +364,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         ))
         accessory.view.backgroundColor = .clear
         accessory.sizingOptions = [.intrinsicContentSize]
-        accessory.view.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: ShortcutProfiles.supports(session.os) ? 88 : 46)
+        accessory.view.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: KeyBar.height(for: session.os))
         accessory.view.autoresizingMask = [.flexibleWidth]
         keyField.inputAccessoryView = accessory.view
         view.addSubview(keyField)

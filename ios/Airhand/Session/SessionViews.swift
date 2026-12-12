@@ -146,20 +146,23 @@ private enum KeyboardTheme {
     static let accent = Color(red: 104 / 255, green: 159 / 255, blue: 246 / 255)
 }
 
-enum InputPage: String {
+enum InputPage: String, CaseIterable {
     case input = "keyboard_ime", computer = "keyboard_computer", shortcuts = "menu_shortcuts"
-
-    var tab: InputPage { self == .input ? .input : .computer }
 
     func swiping(_ translation: CGSize) -> InputPage {
         guard abs(translation.width) > 36, abs(translation.width) > abs(translation.height) * 1.5 else { return self }
-        if self == .input { return translation.width > 0 ? .computer : self }
-        return translation.width < 0 ? .input : self
+        let pages = Self.allCases
+        guard let index = pages.firstIndex(of: self) else { return self }
+        let next = index + (translation.width > 0 ? 1 : -1)
+        return pages.indices.contains(next) ? pages[next] : self
     }
 }
 
 @Observable final class InputPageState {
-    var selected = InputPage.input
+    var selected = InputPage.input {
+        didSet { if selected != .computer { functionKeys = false } }
+    }
+    var functionKeys = false
     var os = OsKind.unknown
 }
 
@@ -177,11 +180,11 @@ private struct InputTabs: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            ForEach([InputPage.input, .computer], id: \.self) { item in
-                let active = item == page.selected.tab
+            ForEach(InputPage.allCases, id: \.self) { item in
+                let active = item == page.selected
                 Button { select(item) } label: {
                     Text(L.t(item.rawValue))
-                        .font(.system(size: 16.5))
+                        .font(.system(size: 16.5)).lineLimit(1).minimumScaleFactor(0.75)
                         .foregroundStyle(active ? KeyboardTheme.accent : .white)
                         .padding(.horizontal, 1).frame(height: 29)
                         .overlay(alignment: .bottom) {
@@ -192,13 +195,13 @@ private struct InputTabs: View {
                 }
                 .accessibilityAddTraits(active ? .isSelected : [])
             }
+            DismissKeyboardButton(hide: hide, height: height)
         }
-        .padding(.trailing, 10)
+        .padding(.trailing, 6)
         .contentShape(Rectangle())
         .highPriorityGesture(DragGesture(minimumDistance: 20).onEnded { value in
             select(page.selected.swiping(value.translation))
         })
-        .overlay(alignment: .trailing) { DismissKeyboardButton(hide: hide, height: height).padding(.trailing, 9) }
         .buttonStyle(.plain)
         .background(KeyboardTheme.key)
     }
@@ -219,50 +222,54 @@ private struct DismissKeyboardButton: View {
     }
 }
 
-/// 输入法保留 iOS 原生键盘和组字。手指横滑下面的键条可以找到方向键和 F 键。
+/// 连接桌面系统时只显示标签栏。没有电脑键盘的设备仍可使用原来的辅助键。
 struct KeyBar: View {
     let state: KeyboardState
     let page: InputPageState
     let switchPage: (InputPage) -> Void
     let hide: () -> Void
 
+    static func height(for os: OsKind) -> CGFloat { ShortcutProfiles.supports(os) ? 42 : 46 }
+
     private static let keys = ["Escape", "Tab"] + KeyboardState.mods
         + ["ArrowLeft", "ArrowUp", "ArrowDown", "ArrowRight", "Home", "End", "PageUp", "PageDown", "Delete"]
         + (1...12).map { "F\($0)" }
 
     var body: some View {
-        let desktop = ShortcutProfiles.supports(page.os)
         VStack(spacing: 0) {
             if !state.composing.isEmpty {
                 Text(state.composing).font(.callout).foregroundStyle(.white)
                     .lineLimit(1).padding(.horizontal, 12).padding(.vertical, 4)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            if desktop { InputTabs(page: page, switchPage: switchPage, hide: hide) }
-            HStack(spacing: 0) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 5) {
-                        ForEach(Self.keys, id: \.self) { code in
-                            Group {
-                                if KeyboardState.modifiers.contains(code) {
-                                    RemoteKey(code: code, os: page.os, state: state)
-                                } else {
-                                    // 键条可以横向滚动，普通键等确认轻点后再发，防止滑动触发 Esc 等操作。
-                                    FeedbackKey { state.press(code) } label: {
-                                        Text(KeyMap.label(code, os: page.os)).font(.system(size: 15, weight: .medium))
-                                            .lineLimit(1).minimumScaleFactor(0.7)
+            if ShortcutProfiles.supports(page.os) {
+                InputTabs(page: page, switchPage: switchPage, hide: hide)
+            } else {
+                HStack(spacing: 0) {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 5) {
+                            ForEach(Self.keys, id: \.self) { code in
+                                Group {
+                                    if KeyboardState.modifiers.contains(code) {
+                                        RemoteKey(code: code, os: page.os, state: state)
+                                    } else {
+                                        // 键条可以横向滚动，普通键等确认轻点后再发，防止滑动触发 Esc 等操作。
+                                        FeedbackKey { state.press(code) } label: {
+                                            Text(KeyMap.label(code, os: page.os)).font(.system(size: 15, weight: .medium))
+                                                .lineLimit(1).minimumScaleFactor(0.7)
+                                        }
+                                        .buttonRepeatBehavior(code.hasPrefix("Arrow") ? .enabled : .disabled)
                                     }
-                                    .buttonRepeatBehavior(code.hasPrefix("Arrow") ? .enabled : .disabled)
                                 }
+                                .frame(width: 45, height: 39)
                             }
-                            .frame(width: 45, height: 39)
                         }
+                        .padding(.horizontal, 8)
                     }
-                    .padding(.horizontal, 8)
+                    DismissKeyboardButton(hide: hide)
                 }
-                if !desktop { DismissKeyboardButton(hide: hide) }
+                .frame(height: 46)
             }
-            .frame(height: 46)
         }
         .background(Theme.bg)
         .preferredColorScheme(.dark)
@@ -387,18 +394,12 @@ private struct RemoteKey: View {
             case "Comma": return "<  ,"
             case "Period": return ">  ."
             case "Slash": return "?  /"
-            case "Backquote": return "`  ~"
-            case "NumLock": return "Num"
-            case "ScrollLock": return "ScrL"
-            case "NumpadDivide": return "/"
-            case "NumpadMultiply": return "*"
-            case "NumpadSubtract": return "−"
-            case "NumpadAdd": return "+"
-            case "NumpadDecimal": return "."
-            case "NumpadEnter": return "↵"
+            case "Backquote": return "~  `"
+            case "PrintScreen": return "PrtScr"
+            case "ScrollLock": return "ScrLK"
+            case "Insert": return "Ins"
             default: break
             }
-            if code.hasPrefix("Numpad") { return String(code.dropFirst(6)) }
             if state.shifted, code.hasPrefix("Digit"), let digit = Int(code.suffix(1)) {
                 return String(Array(")!@#$%^&*(")[digit])
             }
@@ -417,7 +418,11 @@ private struct RemoteKey: View {
                         in: RoundedRectangle(cornerRadius: 4, style: .continuous))
             .overlay {
                 Group {
-                    if code == "Backspace" {
+                    if computer && code.hasPrefix("Arrow") {
+                        let direction = code.dropFirst(5).lowercased()
+                        Image(systemName: "arrowtriangle.\(direction).fill")
+                            .font(.system(size: compact ? 12 : 15))
+                    } else if code == "Backspace" {
                         Image(systemName: "arrowtriangle.left.fill")
                             .font(.system(size: 11)).overlay(alignment: .leading) {
                                 RoundedRectangle(cornerRadius: 1).frame(width: 16, height: 4).offset(x: 3)
@@ -494,7 +499,7 @@ private struct ComputerKeyboard: View {
     let state: KeyboardState
     let os: OsKind
     var functions = false
-    static let modifiers = ["ControlLeft", "ShiftLeft", "AltLeft", "MetaLeft"]
+    private static let modifiers = ["ControlLeft", "ShiftLeft", "AltLeft", "MetaLeft"]
     private static let main: [[String]] = [
         ["Minus", "Equal", "BracketLeft", "BracketRight", "Backslash", "Semicolon", "Quote", "Comma", "Period", "Slash"],
         "1234567890".map { "Digit\($0)" },
@@ -503,12 +508,11 @@ private struct ComputerKeyboard: View {
         "ZXCVBNM".map { "Key\($0)" } + ["Space", "Enter"]
     ]
     private static let extra: [[String]] = [
-        ["Escape", "Tab", "CapsLock", "Backquote", "Home", "End", "PageUp", "PageDown"],
-        (1...12).map { "F\($0)" },
-        ["PrintScreen", "ScrollLock", "Pause", "NumLock", "NumpadDivide", "NumpadMultiply", "NumpadSubtract"],
-        ["Insert", "ArrowUp", "Delete", "Numpad7", "Numpad8", "Numpad9", "NumpadAdd"],
-        ["ArrowLeft", "ArrowDown", "ArrowRight", "Numpad4", "Numpad5", "Numpad6", "NumpadEnter"],
-        ["Backspace", "Space", "Enter", "Numpad1", "Numpad2", "Numpad3", "Numpad0", "NumpadDecimal"]
+        ["Escape", "Tab", "Backquote", "PrintScreen", "ScrollLock", "Pause"],
+        ["F1", "F2", "F3", "Insert", "Home", "PageUp"],
+        ["F4", "F5", "F6", "Delete", "End", "PageDown"],
+        ["F7", "F8", "F9", "CapsLock", "ArrowUp"],
+        ["F10", "F11", "F12", "ArrowLeft", "ArrowDown", "ArrowRight"]
     ]
 
     private var combination: some View {
@@ -538,27 +542,26 @@ private struct ComputerKeyboard: View {
             let height = max(0, (proxy.size.height - 5 * gap) / 6)
             let grid = functions ? Self.extra : Self.main
             VStack(spacing: gap) {
-                if !functions {
-                    HStack(spacing: gap) {
-                        combination.frame(width: width * 0.327)
-                        ForEach(Self.modifiers, id: \.self) { code in
-                            RemoteKey(code: code, os: os, state: state, computer: true)
-                        }
+                HStack(spacing: gap) {
+                    combination.frame(width: width * 0.327)
+                    ForEach(Self.modifiers, id: \.self) { code in
+                        RemoteKey(code: code, os: os, state: state, computer: true)
                     }
-                    .frame(height: height)
                 }
+                .frame(height: height)
                 ForEach(grid.indices, id: \.self) { i in
                     let row = grid[i]
                     let last = !functions && i == grid.count - 1
-                    let columns = last ? 10 : row.count
+                    let columns = functions ? 6 : 10
                     let unit = max(0, (width + gap) / CGFloat(columns) - gap)
                     HStack(spacing: gap) {
                         ForEach(row, id: \.self) { code in
                             let wide = last && (code == "Space" || code == "Enter")
-                            RemoteKey(code: code, os: os, state: state, computer: true, compact: functions || height < 30)
+                            RemoteKey(code: code, os: os, state: state, computer: true, compact: height < 30)
                                 .frame(width: wide ? 1.5 * unit + gap / 2 : unit)
                         }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .frame(height: height)
                 }
             }
@@ -567,32 +570,30 @@ private struct ComputerKeyboard: View {
     }
 }
 
-/// 底部两个分页按钮切换普通键和扩展页。横滑只在分页条上识别，避免滑动时向远端误发字符。
+/// 底部分页只切换电脑键盘的字母和功能键。滑动区域避开按键，防止误发字符。
 struct RemoteInputPanel: View {
     let state: KeyboardState
     let page: InputPageState
     let switchPage: (InputPage) -> Void
     let hide: () -> Void
     let edit: (SavedShortcut) -> Void
-    @State private var functions = false
 
-    private func select(_ next: InputPage) {
-        guard page.selected != next else { return }
-        functions = false
+    private func showFunctions(_ enabled: Bool) {
+        guard page.functionKeys != enabled else { return }
+        page.functionKeys = enabled
         UISelectionFeedbackGenerator().selectionChanged()
-        switchPage(next)
     }
 
     private func pager(height: CGFloat) -> some View {
         HStack(spacing: 0) {
-            ForEach([InputPage.computer, .shortcuts], id: \.self) { item in
-                Button { select(item) } label: {
-                    Capsule().fill(.white.opacity(page.selected == item ? 1 : 0.43))
+            ForEach([false, true], id: \.self) { functions in
+                Button { showFunctions(functions) } label: {
+                    Capsule().fill(.white.opacity(page.functionKeys == functions ? 1 : 0.43))
                         .frame(width: 21, height: 4)
                         .frame(width: 31, height: height).contentShape(Rectangle())
                 }
-                .accessibilityLabel(L.t(item.rawValue))
-                .accessibilityAddTraits(page.selected == item ? .isSelected : [])
+                .accessibilityLabel(L.t(functions ? "keyboard_functions" : "keyboard_computer"))
+                .accessibilityAddTraits(page.functionKeys == functions ? .isSelected : [])
             }
         }
         .buttonStyle(.plain)
@@ -600,7 +601,7 @@ struct RemoteInputPanel: View {
         .contentShape(Rectangle())
         .highPriorityGesture(DragGesture(minimumDistance: 14).onEnded { value in
             if abs(value.translation.width) > abs(value.translation.height) {
-                select(value.translation.width < 0 ? .shortcuts : .computer)
+                showFunctions(value.translation.width < 0)
             }
         })
     }
@@ -616,37 +617,14 @@ struct RemoteInputPanel: View {
 
     private func panel(compact: Bool) -> some View {
         VStack(spacing: 0) {
-            InputTabs(height: compact ? 32 : 42, page: page, switchPage: select, hide: hide)
+            InputTabs(height: compact ? 32 : 42, page: page, switchPage: switchPage, hide: hide)
             if page.selected == .computer {
-                ComputerKeyboard(state: state, os: page.os).padding(.top, compact ? 4 : 8)
+                ComputerKeyboard(state: state, os: page.os, functions: page.functionKeys)
+                    .padding(.top, compact ? 4 : 8)
+                pager(height: compact ? 22 : 28)
             } else if page.selected == .shortcuts {
-                if functions {
-                    HStack(spacing: 4) {
-                        Button {
-                            state.releaseAll()
-                            functions = false
-                        } label: {
-                            HStack(spacing: 3) {
-                                Image(systemName: "chevron.left")
-                                Text(L.t("menu_shortcuts"))
-                            }
-                            .font(.subheadline).lineLimit(1).minimumScaleFactor(0.7)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .contentShape(Rectangle())
-                        }.foregroundStyle(KeyboardTheme.accent)
-                        ForEach(ComputerKeyboard.modifiers, id: \.self) { code in
-                            RemoteKey(code: code, os: page.os, state: state, computer: true, compact: true)
-                        }
-                    }
-                    .frame(height: compact ? 24 : 38)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, compact ? 2 : 4)
-                    ComputerKeyboard(state: state, os: page.os, functions: true)
-                } else {
-                    ShortcutInputPanel(state: state, os: page.os, edit: edit, showFunctions: { functions = true })
-                }
+                ShortcutInputPanel(state: state, os: page.os, edit: edit)
             }
-            pager(height: compact ? 22 : 28)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
@@ -656,7 +634,6 @@ private struct ShortcutInputPanel: View {
     let state: KeyboardState
     let os: OsKind
     let edit: (SavedShortcut) -> Void
-    let showFunctions: () -> Void
     @State private var editing = false
 
     var body: some View {
@@ -668,11 +645,6 @@ private struct ShortcutInputPanel: View {
                     Label(L.t("shortcut_add"), systemImage: "plus")
                 }
                 Spacer()
-                if !editing {
-                    Button(L.t("keyboard_functions"), action: showFunctions)
-                        .foregroundStyle(KeyboardTheme.accent)
-                    Spacer()
-                }
                 Button(editing ? L.t("done") : L.t("shortcut_manage")) {
                     editing.toggle()
                 }

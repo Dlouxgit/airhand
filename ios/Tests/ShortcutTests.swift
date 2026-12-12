@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import Airhand
 
@@ -44,12 +45,37 @@ final class RemoteKeyboardTests: XCTestCase {
         let left = CGSize(width: -60, height: 8)
         XCTAssertEqual(InputPage.input.swiping(right), .computer)
         XCTAssertEqual(InputPage.shortcuts.swiping(right), .shortcuts)
-        XCTAssertEqual(InputPage.computer.swiping(right), .computer)
+        XCTAssertEqual(InputPage.computer.swiping(right), .shortcuts)
         XCTAssertEqual(InputPage.computer.swiping(left), .input)
-        XCTAssertEqual(InputPage.shortcuts.swiping(left), .input)
+        XCTAssertEqual(InputPage.shortcuts.swiping(left), .computer)
         XCTAssertEqual(InputPage.input.swiping(left), .input)
         XCTAssertEqual(InputPage.shortcuts.swiping(CGSize(width: 50, height: 80)), .shortcuts)
         XCTAssertEqual(InputPage.input.swiping(CGSize(width: 12, height: 0)), .input)
+    }
+
+    @MainActor
+    func testDesktopTypingAccessoryIsOnlyOneRow() {
+        for os in [OsKind.mac, .windows, .linux] {
+            let page = InputPageState()
+            page.os = os
+            let bar = KeyBar(state: KeyboardState(), page: page, switchPage: { _ in }, hide: {})
+            let host = UIHostingController(rootView: bar)
+            host.safeAreaRegions = []
+            let size = host.sizeThatFits(in: CGSize(width: 393, height: 200))
+            XCTAssertEqual(size.height, 42, accuracy: 1)
+            XCTAssertEqual(KeyBar.height(for: os), size.height, accuracy: 1)
+        }
+    }
+
+    func testComputerPagesAreIndependentOfShortcuts() {
+        XCTAssertEqual(InputPage.allCases, [.input, .computer, .shortcuts])
+        let page = InputPageState()
+        page.selected = .computer
+        page.functionKeys = true
+        XCTAssertEqual(page.selected, .computer)
+        page.selected = .shortcuts
+        page.selected = .computer
+        XCTAssertFalse(page.functionKeys)
     }
 
     func testOneShotModifierAndIMEText() {
