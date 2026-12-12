@@ -80,3 +80,76 @@ final class RemoteKeyboardTests: XCTestCase {
                                "ControlLeft", "ArrowLeft", "ArrowLeft", "ControlLeft", "Enter", "Enter"])
     }
 }
+
+extension RemoteKeyboardTests {
+    private func capture(_ state: KeyboardState) -> () -> [String] {
+        var sequence: [String] = []
+        state.send = { events in
+            for event in events {
+                if let code = event.str("code"), let down = event["down"] as? Bool {
+                    sequence.append(code + (down ? "↓" : "↑"))
+                }
+            }
+        }
+        return { sequence }
+    }
+
+    @MainActor
+    func testTwoIndependentKeyContacts() {
+        let state = KeyboardState(), shift = KeyContact(), letter = KeyContact()
+        let sequence = capture(state)
+        shift.keyboard = state
+        letter.keyboard = state
+        shift.code = "ShiftLeft"
+        letter.code = "KeyA"
+        XCTAssertTrue(shift.begin())
+        XCTAssertEqual(sequence(), ["ShiftLeft↓"])
+        XCTAssertTrue(letter.begin())
+        letter.finish(tap: true)
+        XCTAssertTrue(state.shifted)
+        letter.code = "KeyB"
+        XCTAssertTrue(letter.begin())
+        shift.finish(tap: true)
+        XCTAssertFalse(state.shifted)
+        letter.finish(tap: true)
+        XCTAssertEqual(sequence(), ["ShiftLeft↓", "KeyA↓", "KeyA↑", "KeyB↓", "ShiftLeft↑", "KeyB↑"])
+    }
+
+    func testHeldModifierForSystemKeyboardAndOtherKeys() {
+        let state = KeyboardState()
+        let sequence = capture(state)
+        let shift = state.beginKey("ShiftLeft")
+        state.text("a")
+        state.press("ArrowRight")
+        state.endKey(shift, tap: true)
+        XCTAssertEqual(sequence(), ["ShiftLeft↓", "KeyA↓", "KeyA↑", "ArrowRight↓", "ArrowRight↑", "ShiftLeft↑"])
+        XCTAssertFalse(state.shifted)
+    }
+
+    func testCancelAndReleaseInReverseOrder() {
+        let state = KeyboardState()
+        let sequence = capture(state)
+        let meta = state.beginKey("MetaLeft")
+        let shift = state.beginKey("ShiftLeft")
+        let letter = state.beginKey("KeyD")
+        state.releaseAll()
+        state.repeatKey(letter)
+        for id in [meta, shift, letter] { state.endKey(id, tap: true) }
+        XCTAssertEqual(sequence(), ["MetaLeft↓", "ShiftLeft↓", "KeyD↓", "KeyD↑", "ShiftLeft↑", "MetaLeft↑"])
+        XCTAssertTrue(state.mods.isEmpty)
+    }
+
+    func testTapThenLetterAndSharedShift() {
+        let state = KeyboardState()
+        let sequence = capture(state)
+        state.endKey(state.beginKey("ShiftLeft"), tap: true)
+        XCTAssertEqual(state.state("ShiftLeft"), .once)
+        let letter = state.beginKey("KeyC")
+        let symbol = state.beginKey("Digit1", shift: true)
+        state.endKey(letter, tap: true)
+        XCTAssertTrue(state.shifted)
+        state.endKey(symbol, tap: true)
+        XCTAssertFalse(state.shifted)
+        XCTAssertEqual(sequence().suffix(6), ["ShiftLeft↓", "KeyC↓", "Digit1↓", "KeyC↑", "Digit1↑", "ShiftLeft↑"])
+    }
+}

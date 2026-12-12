@@ -98,14 +98,72 @@ final class KeyField: UITextField, UITextFieldDelegate {
     }
 }
 
-/// 软键盘上面那一排特殊键的状态：修饰键是“粘滞”的——点一下只对下一个键有效，再点一下锁定，再点取消
+/// 按住修饰键时可以多指组合；单独轻点一次粘滞、再点锁定、再点取消。
 @Observable
 final class KeyboardState {
     enum Sticky { case off, once, locked }
     static let mods = ["ControlLeft", "AltLeft", "ShiftLeft", "MetaLeft"]
+    static let modifiers = Set(mods + ["ControlRight", "AltRight", "ShiftRight", "MetaRight"])
     var mods: [String: Sticky] = [:]
     var composing = ""
     @ObservationIgnored var send: ([JSON]) -> Void = { _ in }
+
+    // 每个触点持有自己的按键。合成符号和粘滞组合可能共用同一个 Shift。
+    private var held: [String] = []
+    @ObservationIgnored private var presses: [UUID: [String]] = [:]
+    @ObservationIgnored private var modifierTap: UUID?
+    private(set) var caps = false
+
+    var shifted: Bool {
+        held.contains("ShiftLeft") || held.contains("ShiftRight") || state("ShiftLeft") != .off || state("ShiftRight") != .off
+    }
+
+    func isDown(_ code: String) -> Bool { held.contains(code) }
+
+    @discardableResult
+    func beginKey(_ code: String, shift: Bool = false) -> UUID {
+        let id = UUID()
+        let modifier = Self.modifiers.contains(code)
+        modifierTap = modifier && presses.isEmpty ? id : nil
+        var keys = modifier ? [] : active
+        if shift && !keys.contains("ShiftLeft") { keys.append("ShiftLeft") }
+        keys.append(code)
+        presses[id] = keys
+        let fresh = keys.filter { !held.contains($0) }
+        held += fresh
+        if code == "CapsLock" { caps.toggle() }
+        if !modifier { consumeOnce() }
+        if !fresh.isEmpty { send(fresh.map { Input.key($0, true) }) }
+        return id
+    }
+
+    func endKey(_ id: UUID, tap: Bool) {
+        guard let keys = presses.removeValue(forKey: id) else { return }
+        let released = keys.reversed().filter { code in !presses.values.contains { $0.contains(code) } }
+        held.removeAll { released.contains($0) }
+        if !released.isEmpty { send(released.map { Input.key($0, false) }) }
+        if modifierTap == id {
+            modifierTap = nil
+            if tap, let code = keys.last { toggle(code) }
+        }
+    }
+
+    func hasContact(_ id: UUID) -> Bool { presses[id] != nil }
+
+    func repeatKey(_ id: UUID) {
+        if let code = presses[id]?.last { send([Input.key(code, true)]) }
+    }
+
+    func releaseAll() {
+        let up = held.reversed().map { Input.key($0, false) }
+        held.removeAll()
+        presses.removeAll()
+        modifierTap = nil
+        mods.removeAll()
+        if !up.isEmpty { send(up) }
+    }
+
+    func useHeldModifiers() { modifierTap = nil }
 
     func state(_ m: String) -> Sticky { mods[m] ?? .off }
 
@@ -118,29 +176,34 @@ final class KeyboardState {
     }
 
     func tap(_ code: String) {
-        if Self.mods.contains(code) { toggle(code) } else { press(code) }
+        if Self.modifiers.contains(code) { toggle(code) } else { press(code) }
     }
 
-    private var active: [String] { Self.mods.filter { state($0) != .off } }
+    private var active: [String] { Self.modifiers.filter { state($0) != .off }.sorted() }
 
     private func consumeOnce() {
-        for m in Self.mods where state(m) == .once { mods[m] = .off }
+        for m in Self.modifiers where state(m) == .once { mods[m] = .off }
     }
 
     /// 按一个键（带上按着的修饰键）
     func press(_ code: String, shift: Bool = false) {
         var chord = active
-        if shift && !chord.contains("ShiftLeft") { chord.append("ShiftLeft") }
-        send(Input.chord(chord + [code]))
+        if shift && !shifted { chord.append("ShiftLeft") }
+        self.chord(chord + [code])
         consumeOnce()
     }
 
-    func chord(_ codes: [String]) { send(Input.chord(codes)) }
+    func chord(_ codes: [String]) {
+        useHeldModifiers()
+        let fresh = codes.filter { !held.contains($0) }
+        if !fresh.isEmpty { send(Input.chord(fresh)) }
+    }
 
     /// 软键盘打的字：没有修饰键时按文字发（输入法打的中文也行），有修饰键时按键发（Ctrl + C 这样的）
     func text(_ s: String) {
-        let mods = active
-        if mods.isEmpty || mods == ["ShiftLeft"] && s.count > 1 {
+        useHeldModifiers()
+        let mods = Self.modifiers.filter { state($0) != .off || isDown($0) }
+        if mods.isEmpty || mods.isSubset(of: ["ShiftLeft", "ShiftRight"]) && s.count > 1 {
             send([Input.text(s)])
             consumeOnce()
             return
@@ -298,6 +361,9 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         mobileControls.mouseButton = { [weak self] button, down in
             self?.gestures.floatingButton(button, down: down)
         }
+        mobileControls.dragLeft = { [weak self] dx, dy, dt in
+            self?.gestures.dragLeftButton(dx, dy, dt)
+        }
         mobileControls.wheel = { [weak self] dy in
             self?.gestures.stopFling()
             self?.wheel(0, dy)
@@ -451,7 +517,6 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         super.viewWillDisappear(animated)
         game.releaseAll()
         releaseKeys()
-        mobileControls.releaseMouseButtons()
         onScreen = false
         gamepadsChanged()
     }
@@ -596,7 +661,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
     /// 操作方式：手机（能接收触摸就多点触摸，否则直通），电脑按设置（自动 = 触控板）或者菜单里的选择
     private func updateMode() {
         let os = session.os
-        inputPage.os = os
+        if inputPage.os != os { inputPage.os = os }
         if os.isPhone {
             gestures.mode = (session.hello?.touch ?? false) ? .multitouch : .passthrough
         } else {
@@ -729,6 +794,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         }
         switch phase {
         case .began:
+            keyboard.useHeldModifiers()
             for t in fingers {
                 touchIds[ObjectIdentifier(t)] = nextTouchId
                 nextTouchId += 1
@@ -802,7 +868,10 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         delta(dx / size.width * g, dy / size.height * g)
     }
 
-    func button(_ b: String, _ down: Bool) { session.input([Input.button(b, down)]) }
+    func button(_ b: String, _ down: Bool) {
+        if b == "left" { mobileControls.showLeftPress(down) }
+        session.input([Input.button(b, down)])
+    }
     func wheel(_ dx: Int, _ dy: Int) { session.input([Input.wheel(dx, dy)]) }
 
     func zoom(_ factor: CGFloat, _ focus: CGPoint) {
@@ -892,6 +961,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
             game.releaseAll()
             keyField.becomeFirstResponder()
         } else {
+            keyboard.releaseAll()
             keyField.resignFirstResponder()
             setInputPage(.input)
             becomeFirstResponder()
@@ -902,6 +972,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
     private func setInputPage(_ page: InputPage) {
         let previous = inputPage.selected
         guard previous != page else { return }
+        keyboard.releaseAll()
         inputPage.selected = page
         guard previous == .input || page == .input else { return }
         if page != .input {
@@ -989,6 +1060,11 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
     }
 
     private func releaseKeys() {
+        mobileControls.releaseMouseButtons()
+        keyboard.releaseAll()
+        gestures.cancel()
+        activeTouches.removeAll()
+        touchIds.removeAll()
         if !pressed.isEmpty {
             session.input(pressed.map { Input.key($0, false) })
             pressed.removeAll()
@@ -1004,7 +1080,6 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
     }
 
     @objc private func resignActive() {
-        mobileControls.releaseMouseButtons()
         game.releaseAll()
         releaseKeys()
         session.input([Input.releaseAll()])
@@ -1093,7 +1168,6 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
     // ───────────────────────────── 菜单 ─────────────────────────────
 
     private func openMenu() {
-        mobileControls.releaseMouseButtons()
         game.releaseAll()
         releaseKeys()
         let menu = SessionMenu(app: app, session: session, ui: ui, actions: SessionMenuActions(

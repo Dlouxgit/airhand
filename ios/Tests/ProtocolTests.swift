@@ -329,6 +329,24 @@ final class GestureTests: XCTestCase {
         }
     }
 
+    func testDraggingFloatingLeftButtonUsesOnePointer() {
+        let g = Gestures(), o = Out()
+        g.out = o
+        g.floatingButton("left", down: true)
+        g.dragLeftButton(10, 0, 10)
+        let position = g.cursorX
+        XCTAssertGreaterThan(position, 0.5)
+        let finger = Gestures.P(id: 1, x: 50, y: 50)
+        g.down(finger, 80)
+        g.dragLeftButton(5, 5, 10)
+        XCTAssertEqual(g.cursorX, position)
+        g.up(finger, 110)
+        g.floatingButton("left", down: false)
+        g.dragLeftButton(10, 0, 10)
+        XCTAssertEqual(g.cursorX, position)
+        XCTAssertEqual(o.events, ["move", "left↓", "move", "left↑"])
+    }
+
     func testFloatingButtonsInRelativeMode() {
         let o = Out(), g = Gestures()
         g.out = o
@@ -424,5 +442,51 @@ final class GestureTests: XCTestCase {
         g.move([Gestures.P(id: 1, x: 120, y: 100)], 16)
         g.up(Gestures.P(id: 1, x: 120, y: 100), 32)
         XCTAssertEqual(o.events, ["touch-down", "touch-move", "touch-up"])
+    }
+}
+
+extension GestureTests {
+    @MainActor
+    func testLongPressStartsLeftDragAndAllowsPreciseMovement() async throws {
+        let pad = Gestures(), touch = Gestures(), padOut = Out(), touchOut = Out()
+        touch.mode = .touch
+        pad.out = padOut
+        touch.out = touchOut
+        let start = Gestures.P(id: 1, x: 100, y: 100)
+        let end = Gestures.P(id: 1, x: 102, y: 100)
+        pad.down(start, 0)
+        touch.down(start, 0)
+        try await Task.sleep(for: .milliseconds(380))
+        for (gesture, output) in [(pad, padOut), (touch, touchOut)] {
+            XCTAssertTrue(gesture.pressing)
+            let oldX = gesture.cursorX
+            gesture.move([end], 400)
+            XCTAssertGreaterThan(gesture.cursorX, oldX)
+            gesture.up(end, 450)
+            XCTAssertFalse(gesture.pressing)
+            XCTAssertEqual(output.events.filter { $0 != "move" }, ["left↓", "left↑"])
+            XCTAssertEqual(output.events.suffix(2), ["move", "left↑"])
+        }
+    }
+
+    @MainActor
+    func testLongPressCancelAndHandoff() async throws {
+        let a = Gestures(), b = Gestures(), c = Gestures()
+        let oa = Out(), ob = Out(), oc = Out()
+        let p = Gestures.P(id: 1, x: 100, y: 100)
+        a.out = oa
+        b.out = ob
+        c.out = oc
+        for g in [a,b,c] { g.down(p, 0) }
+        c.cancel()
+        try await Task.sleep(for: .milliseconds(380))
+        a.cancel()
+        a.up(p, 450)
+        b.floatingButton("left", down: true)
+        b.up(p, 450)
+        XCTAssertTrue(b.pressing)
+        b.floatingButton("left", down: false)
+        for o in [oa,ob] { XCTAssertEqual(o.events.filter { $0 != "move" }, ["left↓", "left↑"]) }
+        XCTAssertTrue(oc.events.isEmpty)
     }
 }

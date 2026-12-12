@@ -3,6 +3,7 @@ import UIKit
 /// Only the controls intercept touches. The rest of the overlay is still a trackpad.
 final class MobileControlsView: UIView {
     var mouseButton: (String, Bool) -> Void = { _, _ in }
+    var dragLeft: (CGFloat, CGFloat, Double) -> Void = { _, _, _ in }
     var wheel: (Int) -> Void = { _ in }
     var keyboard: () -> Void = {}
     var menu: () -> Void = {}
@@ -20,6 +21,7 @@ final class MobileControlsView: UIView {
             control.onPress = { [weak self] button, down in self?.mouseButton(button, down) }
             addSubview(control)
         }
+        left.onDrag = { [weak self] dx, dy, dt in self?.dragLeft(dx, dy, dt) }
         scrollControl.onWheel = { [weak self] dy in self?.wheel(dy) }
         addSubview(scrollControl)
         configure(keyboardButton, icon: "keyboard", title: L.t("menu_keyboard"))
@@ -88,6 +90,8 @@ final class MobileControlsView: UIView {
         for control in [left, right, middle, scrollControl] { control.isHidden = !enabled }
     }
 
+    func showLeftPress(_ down: Bool) { left.reflectPress(down) }
+
     func releaseMouseButtons() {
         for control in [left, right, middle] { control.release() }
         scrollControl.reset()
@@ -104,6 +108,10 @@ private final class MouseControlButton: UIControl {
     private let disc = UIView()
     private let icon = UIImageView()
     private let feedback = UIImpactFeedbackGenerator(style: .light)
+    var onDrag: ((CGFloat, CGFloat, Double) -> Void)?
+    private var anchor = CGPoint.zero
+    private var lastTime: TimeInterval = 0
+    private var moving = false
     private var pressed = false
 
     init(_ button: String) {
@@ -155,6 +163,12 @@ private final class MouseControlButton: UIControl {
         disc.transform = active && !UIAccessibility.isReduceMotionEnabled ? CGAffineTransform(scaleX: 0.91, y: 0.91) : .identity
     }
 
+    func reflectPress(_ down: Bool) {
+        guard !pressed else { return }
+        disc.layer.removeAllAnimations()
+        setAppearance(down)
+    }
+
     private func press() {
         guard !pressed else { return }
         pressed = true
@@ -170,11 +184,33 @@ private final class MouseControlButton: UIControl {
     }
 
     override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+        anchor = touch.location(in: self)
+        lastTime = touch.timestamp
+        moving = false
         press()
         return true
     }
 
-    override func endTracking(_ touch: UITouch?, with event: UIEvent?) { release() }
+    private func drag(_ touch: UITouch) {
+        guard pressed, let onDrag else { return }
+        let point = touch.location(in: self)
+        let dx = point.x - anchor.x, dy = point.y - anchor.y
+        guard (moving || hypot(dx, dy) >= 5), point != anchor else { return }
+        moving = true
+        onDrag(dx, dy, (touch.timestamp - lastTime) * 1000)
+        anchor = point
+        lastTime = touch.timestamp
+    }
+
+    override func continueTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+        drag(touch)
+        return pressed
+    }
+
+    override func endTracking(_ touch: UITouch?, with event: UIEvent?) {
+        if let touch { drag(touch) }
+        release()
+    }
     override func cancelTracking(with event: UIEvent?) { release() }
     override func accessibilityActivate() -> Bool {
         guard !pressed else { return false }
@@ -185,8 +221,8 @@ private final class MouseControlButton: UIControl {
 
     func release() {
         guard pressed else { return }
-        pressed = false
         onPress(button, false)
+        pressed = false
         // Only animate feedback. Never delay the remote mouse-up.
         CATransaction.begin()
         CATransaction.setDisableActions(true)

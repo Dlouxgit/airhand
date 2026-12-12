@@ -235,8 +235,19 @@ struct KeyBar: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 5) {
                         ForEach(Self.keys, id: \.self) { code in
-                            RemoteKey(code: code, os: page.os, state: state)
-                                .frame(width: 45, height: 39)
+                            Group {
+                                if KeyboardState.modifiers.contains(code) {
+                                    RemoteKey(code: code, os: page.os, state: state)
+                                } else {
+                                    // 键条可以横向滚动，普通键等确认轻点后再发，防止滑动触发 Esc 等操作。
+                                    FeedbackKey { state.press(code) } label: {
+                                        Text(KeyMap.label(code, os: page.os)).font(.system(size: 15, weight: .medium))
+                                            .lineLimit(1).minimumScaleFactor(0.7)
+                                    }
+                                    .buttonRepeatBehavior(code.hasPrefix("Arrow") ? .enabled : .disabled)
+                                }
+                            }
+                            .frame(width: 45, height: 39)
                         }
                     }
                     .padding(.horizontal, 8)
@@ -250,27 +261,146 @@ struct KeyBar: View {
     }
 }
 
+/// 独立触点走 UIKit 的按下、抬起和取消，不等待 SwiftUI Button 的点击结束。
+private struct KeySurface: UIViewRepresentable {
+    let code: String
+    let shift: Bool
+    let state: KeyboardState
+    let label: String
+
+    func makeUIView(context: Context) -> KeyContact { KeyContact() }
+    func updateUIView(_ view: KeyContact, context: Context) {
+        view.code = code
+        view.shift = shift
+        view.keyboard = state
+        view.accessibilityLabel = label
+    }
+
+    static func dismantleUIView(_ view: KeyContact, coordinator: ()) { view.finish(tap: false) }
+}
+
+final class KeyContact: UIControl {
+    weak var keyboard: KeyboardState?
+    var code = ""
+    var shift = false
+    private var contact: UUID?
+    private var start: TimeInterval = 0
+    private var repeatTask: Task<Void, Never>?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isExclusiveTouch = false
+        isAccessibilityElement = true
+        accessibilityTraits = .keyboardKey
+        layer.cornerRadius = 7
+        layer.cornerCurve = .continuous
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+        start = touch.timestamp
+        return begin()
+    }
+
+    func begin() -> Bool {
+        guard contact == nil, let state = keyboard else { return false }
+        let id = state.beginKey(code, shift: shift)
+        contact = id
+        layer.removeAllAnimations()
+        backgroundColor = UIColor.white.withAlphaComponent(0.26)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.6)
+        if code.hasPrefix("Arrow") || code == "Backspace" || code == "Delete" {
+            repeatTask = Task { [weak state] in
+                try? await Task.sleep(for: .milliseconds(400))
+                while !Task.isCancelled, let state, state.hasContact(id) {
+                    state.repeatKey(id)
+                    try? await Task.sleep(for: .milliseconds(65))
+                }
+            }
+        }
+        return true
+    }
+
+    override func endTracking(_ touch: UITouch?, with event: UIEvent?) {
+        finish(tap: touch.map { $0.timestamp - start < 0.3 && bounds.contains($0.location(in: self)) } ?? false)
+    }
+
+    override func cancelTracking(with event: UIEvent?) { finish(tap: false) }
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil { finish(tap: false) }
+    }
+
+    func finish(tap: Bool) {
+        guard let id = contact else { return }
+        contact = nil
+        repeatTask?.cancel()
+        repeatTask = nil
+        keyboard?.endKey(id, tap: tap)
+        UIView.animate(withDuration: 0.16, delay: 0.025, options: [.allowUserInteraction, .curveEaseOut]) {
+            self.backgroundColor = .clear
+        }
+    }
+
+    override func accessibilityActivate() -> Bool {
+        guard let state = keyboard else { return false }
+        if shift { state.press(code, shift: true) } else { state.tap(code) }
+        return true
+    }
+}
+
 private struct RemoteKey: View {
     let code: String
     let os: OsKind
     let state: KeyboardState
+    var shift = false
+    var symbol: String? = nil
+
+    private var title: String {
+        if let symbol { return symbol }
+        if code.hasPrefix("Key") {
+            let letter = String(code.dropFirst(3))
+            return state.shifted != state.caps ? letter : letter.lowercased()
+        }
+        if code.hasPrefix("Numpad") {
+            return ["NumpadDivide": "/", "NumpadMultiply": "*", "NumpadSubtract": "−",
+                    "NumpadAdd": "+", "NumpadDecimal": ".", "NumpadEnter": "↵"][code] ?? String(code.dropFirst(6))
+        }
+        if code == "NumLock" { return "Num" }
+        if code == "ScrollLock" { return "ScrL" }
+        let normal = KeyMap.label(code, os: os)
+        if state.shifted, normal.count == 1,
+           let shifted = "~!@#$%^&*()_+{}|:\"<>?".first(where: { KeyMap.forChar($0)?.0 == code }) {
+            return String(shifted)
+        }
+        return normal
+    }
 
     var body: some View {
         let sticky = state.state(code)
-        FeedbackKey(sticky: sticky) {
-            state.tap(code)
-        } label: {
-            Text(KeyMap.label(code, os: os)).font(.system(size: 15, weight: .medium))
-                .lineLimit(1).minimumScaleFactor(0.62)
-        }
-        .buttonRepeatBehavior(code.hasPrefix("Arrow") || code == "Backspace" ? .enabled : .disabled)
-        .accessibilityValue(sticky == .off ? "" : L.t(sticky == .once ? "key_once" : "key_locked"))
+        let held = state.isDown(code)
+        let active = held || sticky != .off || (code == "CapsLock" && state.caps)
+        let text = title
+        KeySurface(code: code, shift: shift, state: state, label: text)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(.white.opacity(active ? 0.9 : (text.count > 1 || KeyboardState.modifiers.contains(code) ? 0.20 : 0.13)),
+                        in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .overlay {
+                Text(text).font(.system(size: text.count > 1 ? 13 : 17, weight: .medium))
+                    .lineLimit(1).minimumScaleFactor(0.6).padding(.horizontal, 2)
+                    .foregroundStyle(active ? Color.black : .white)
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
+            .overlay(alignment: .bottom) {
+                if sticky == .locked { Capsule().fill(.black).frame(width: 14, height: 2).padding(.bottom, 3).allowsHitTesting(false) }
+            }
+            .accessibilityValue(sticky == .off ? "" : L.t(sticky == .once ? "key_once" : "key_locked"))
     }
 }
 
 /// 轻点也会在松开后亮一下，发送按键不等待动画。双击锁定的修饰键有短横线。
 private struct FeedbackKey<Label: View>: View {
-    var sticky: KeyboardState.Sticky = .off
     let action: () -> Void
     @ViewBuilder let label: () -> Label
     @State private var pulse = 0
@@ -285,7 +415,7 @@ private struct FeedbackKey<Label: View>: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(KeycapStyle(sticky: sticky, lit: pulse != 0))
+        .buttonStyle(KeycapStyle(lit: pulse != 0))
         .task(id: pulse) {
             guard pulse != 0 else { return }
             do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
@@ -295,87 +425,120 @@ private struct FeedbackKey<Label: View>: View {
 }
 
 private struct KeycapStyle: ButtonStyle {
-    let sticky: KeyboardState.Sticky
     let lit: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
-        let active = sticky != .off
         let pressed = configuration.isPressed
         return configuration.label
-            .foregroundStyle(active ? Color.black : .white)
-            .background(.white.opacity(active ? 0.88 : (pressed ? 0.38 : (lit ? 0.28 : 0.13))),
+            .foregroundStyle(.white)
+            .background(.white.opacity(pressed ? 0.38 : (lit ? 0.28 : 0.13)),
                         in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-            .overlay(alignment: .bottom) {
-                if sticky == .locked { Capsule().fill(.black).frame(width: 14, height: 2).padding(.bottom, 3) }
-            }
             .scaleEffect(pressed && !reduceMotion ? 0.94 : 1)
             .animation(.easeOut(duration: 0.1), value: pressed)
             .animation(.easeOut(duration: 0.1), value: lit)
     }
 }
 
-/// 直接发送物理键码。字母、功能键和符号共用修饰键，Fn 和 #+= 只切换本地布局。
+/// 竖屏保留常用的电脑键，横屏展开完整主键盘。布局键不发送到被控端。
 struct ComputerKeyboard: View {
     let state: KeyboardState
     let os: OsKind
     enum Layout { case letters, functions, symbols }
     @State private var layout = Layout.letters
 
-    static let letters: [[String]] = [
-        "1234567890".map { "Digit\($0)" },
-        "QWERTYUIOP".map { "Key\($0)" },
-        "ASDFGHJKL".map { "Key\($0)" } + ["Backspace"],
-        ["ShiftLeft"] + "ZXCVBNM".map { "Key\($0)" } + ["Enter"]
-    ]
-    static let controls: [[String]] = [
-        ["Escape"] + (1...6).map { "F\($0)" },
-        ["Tab"] + (7...12).map { "F\($0)" },
-        ["Home", "PageUp", "ArrowUp", "PageDown", "End", "Delete", "Backspace"],
-        ["ShiftLeft", "CapsLock", "ArrowLeft", "ArrowDown", "ArrowRight", "Insert", "Enter"]
-    ]
-
-    static let symbols: [[String]] = [
-        "1234567890".map { "Digit\($0)" },
-        ["Backquote", "Minus", "Equal", "BracketLeft", "BracketRight", "Backslash"],
-        ["Semicolon", "Quote", "Comma", "Period", "Slash", "Backspace"],
-        ["ShiftLeft", "Escape", "Tab", "Delete", "Enter"]
+    private static let digits = "1234567890".map { "Digit\($0)" }
+    private static let qwerty = "QWERTYUIOP".map { "Key\($0)" }
+    private static let home = "ASDFGHJKL".map { "Key\($0)" }
+    private static let lower = "ZXCVBNM".map { "Key\($0)" }
+    private static let functionKeys = (1...12).map { "F\($0)" }
+    private static let controls: [[String]] = [
+        functionKeys,
+        ["PrintScreen", "ScrollLock", "Pause", "NumLock", "NumpadDivide", "NumpadMultiply", "NumpadSubtract"],
+        ["Insert", "Home", "PageUp", "Numpad7", "Numpad8", "Numpad9", "NumpadAdd"],
+        ["Delete", "End", "PageDown", "Numpad4", "Numpad5", "Numpad6", "Backspace"],
+        ["ControlLeft", "ArrowUp", "ShiftLeft", "Numpad1", "Numpad2", "Numpad3", "NumpadEnter"],
+        ["ArrowLeft", "ArrowDown", "ArrowRight", "Numpad0", "NumpadDecimal", "Space", "Fn"]
     ]
 
-    private var rows: [[String]] {
-        switch layout {
-        case .letters: return Self.letters
-        case .functions: return Self.controls
-        case .symbols: return Self.symbols
+    private func rows(wide: Bool) -> [[String]] {
+        let mods = os == .mac ? ["ControlLeft", "AltLeft", "MetaLeft"] : ["ControlLeft", "MetaLeft", "AltLeft"]
+        let bottom = mods + ["Space", "Fn", "ArrowLeft", "ArrowRight", "Enter"]
+        if layout == .functions { return Self.controls }
+        if layout == .symbols {
+            return [
+                Array("`!@#$%^&*()").map(String.init),
+                Array("~-_=+[]{}\\|").map(String.init),
+                ["CapsLock", ";", ":", "'", "\"", "<", ">", "ArrowUp"],
+                ["ShiftLeft", "#+=", ",", ".", "/", "?", "ArrowDown", "Backspace"],
+                bottom
+            ]
+        }
+        if wide {
+            let right = os == .mac ? ["MetaRight", "AltRight", "ControlRight"] : ["AltRight", "MetaRight", "ControlRight"]
+            return [
+                ["Escape"] + Self.functionKeys,
+                ["Backquote"] + Self.digits + ["Minus", "Equal", "Backspace"],
+                ["Tab"] + Self.qwerty + ["BracketLeft", "BracketRight", "Backslash"],
+                ["CapsLock"] + Self.home + ["Semicolon", "Quote", "Enter"],
+                ["ShiftLeft"] + Self.lower + ["Comma", "Period", "Slash", "ShiftRight"],
+                mods + ["Space"] + right + ["Fn"]
+            ]
+        }
+        return [
+            ["Escape"] + Self.digits,
+            ["Tab"] + Self.qwerty,
+            ["CapsLock"] + Self.home,
+            ["ShiftLeft", "#+="] + Self.lower + ["Backspace"],
+            bottom
+        ]
+    }
+
+    private func weight(_ key: String, wide: Bool) -> CGFloat {
+        switch key {
+        case "Space" where layout != .functions: return wide ? 5 : 3
+        case "ShiftLeft", "ShiftRight", "CapsLock", "Backspace", "Enter": return layout == .letters ? 1.55 : 1
+        case "Escape", "Tab": return wide ? 1.35 : 1
+        default: return 1
         }
     }
 
-    private func toggle(_ target: Layout, title: String) -> some View {
-        FeedbackKey { layout = layout == target ? .letters : target } label: {
-            Text(layout == target ? "ABC" : title).font(.system(size: 14, weight: .semibold))
-                .lineLimit(1).minimumScaleFactor(0.75)
+    @ViewBuilder private func key(_ name: String) -> some View {
+        if name == "Fn" || name == "#+=" {
+            let target: Layout = name == "Fn" ? .functions : .symbols
+            FeedbackKey {
+                layout = layout == target ? .letters : target
+            } label: {
+                Text(layout == target ? "ABC" : name).font(.system(size: 13, weight: .semibold))
+                    .lineLimit(1).minimumScaleFactor(0.62)
+            }
+        } else if name.count == 1, let char = name.first, let (code, shift) = KeyMap.forChar(char) {
+            RemoteKey(code: code, os: os, state: state, shift: shift, symbol: name)
+        } else {
+            RemoteKey(code: name, os: os, state: state)
         }
     }
 
     var body: some View {
-        VStack(spacing: 5) {
-            ForEach(rows.indices, id: \.self) { i in
-                HStack(spacing: 4) {
-                    ForEach(rows[i], id: \.self) { code in
-                        RemoteKey(code: code, os: os, state: state)
+        GeometryReader { proxy in
+            let wide = proxy.size.width > 560
+            let grid = rows(wide: wide)
+            let gap: CGFloat = wide ? 4 : 3
+            VStack(spacing: gap) {
+                ForEach(grid.indices, id: \.self) { i in
+                    let row = grid[i]
+                    let total = row.reduce(CGFloat.zero) { $0 + weight($1, wide: wide) }
+                    let unit = max(0, proxy.size.width - gap * CGFloat(row.count - 1)) / total
+                    HStack(spacing: gap) {
+                        ForEach(row, id: \.self) { name in
+                            key(name).frame(width: unit * weight(name, wide: wide))
+                        }
                     }
-                }
-            }
-            HStack(spacing: 4) {
-                toggle(.functions, title: "Fn")
-                toggle(.symbols, title: "#+=")
-                let extra = layout == .functions ? ["PrintScreen", "Backquote"] : ["ArrowLeft", "ArrowRight"]
-                ForEach(["ControlLeft", "AltLeft", "MetaLeft", "Space"] + extra, id: \.self) { code in
-                    RemoteKey(code: code, os: os, state: state)
+                    .frame(height: max(0, (proxy.size.height + gap) / CGFloat(grid.count) - gap))
                 }
             }
         }
-        .padding(.horizontal, 6).padding(.bottom, 6)
+        .padding(.horizontal, 5).padding(.bottom, 5)
     }
 }
 
@@ -496,12 +659,12 @@ struct GestureTips: View {
         switch mode {
         case .trackpad:
             return [("hand.point.up.left", "g_slide", "g_move_pointer"), ("hand.tap", "g_tap", "g_left_click"),
-                    ("hand.point.up.braille", "g_long_press", "g_right_click"), ("hand.draw", "g_tap_then_drag", "g_drag"),
+                    ("hand.point.up.braille", "g_long_press", "g_drag"), ("hand.draw", "g_tap_then_drag", "g_drag"),
                     ("hand.tap.fill", "g_two_tap", "g_right_click"), ("arrow.up.and.down", "g_two_slide", "g_scroll"),
                     ("arrow.up.left.and.arrow.down.right", "g_pinch", "g_zoom"), ("keyboard", "g_three_tap", "g_keyboard"),
                     ("computermouse", "g_mouse", "g_mouse_desc")]
         case .touch:
-            return [("hand.tap", "g_tap", "g_click_there"), ("hand.point.up.braille", "g_long_press", "g_right_click_there"),
+            return [("hand.tap", "g_tap", "g_click_there"), ("hand.point.up.braille", "g_long_press", "g_drag"),
                     ("hand.draw", "g_slide", "g_drag"), ("hand.tap.fill", "g_two_tap", "g_right_click"),
                     ("arrow.up.and.down", "g_two_slide", "g_scroll"), ("arrow.up.left.and.arrow.down.right", "g_pinch", "g_zoom_pan"),
                     ("keyboard", "g_three_tap", "g_keyboard"), ("computermouse", "g_mouse", "g_mouse_desc")]
