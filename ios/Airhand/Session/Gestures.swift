@@ -75,7 +75,8 @@ final class Gestures {
     private var touchPos: [Int: CGPoint] = [:]
     private var lastTapT: Double = -10_000, lastTapX: CGFloat = 0, lastTapY: CGFloat = 0
 
-    static let longPressMs = 300.0, tapMs = 350.0, doubleTapMs = 300.0, twoTapMs = 300.0, threeTapMs = 400.0, passthroughDelayMs = 60.0
+    static let trackpadLongPressMs = 450.0, touchLongPressMs = 300.0
+    static let tapMs = 350.0, doubleTapMs = 300.0, twoTapMs = 300.0, threeTapMs = 400.0, passthroughDelayMs = 60.0
     /// 双指滚动：每点多少滚轮单位（120 = 一格，约 13 点一格，和 Android 上约 40 像素一格差不多）
     static let wheelPerPx: CGFloat = 9
     private static let frameMs: CGFloat = 16, flingMin: CGFloat = 0.6, flingStop: CGFloat = 0.05, flingDecay: CGFloat = 0.93
@@ -135,13 +136,13 @@ final class Gestures {
         case .trackpad:
             if !heldButtons.isEmpty { moved = true; return }
             doubleTapDrag = t - lastTapT < Self.doubleTapMs && hypot(p.x - lastTapX, p.y - lastTapY) < slop * 4
-            longTimer = after(Self.longPressMs) { [weak self] in self?.onLongPress() }
+            longTimer = after(Self.trackpadLongPressMs) { [weak self] in self?.onLongPress() }
         case .touch:
             if !relative, let r = out.toRemote(p.pt) {
                 setCursor(r.x, r.y)
                 out.move(cursorX, cursorY)
             }
-            longTimer = after(Self.longPressMs) { [weak self] in self?.onLongPress() }
+            longTimer = after(Self.touchLongPressMs) { [weak self] in self?.onLongPress() }
         case .passthrough:
             guard let r = out.toRemote(p.pt) else { return }
             setCursor(r.x, r.y)
@@ -377,7 +378,8 @@ final class Gestures {
             case .trackpad:
                 if dragging {
                     out.button("left", false)
-                } else if !moved && t - startT < Self.tapMs {
+                } else if !moved && t - startT < (turning ? Self.tapMs : Self.trackpadLongPressMs) {
+                    // 等待长按时松手仍算单击，转视角模式保持原有的点击时限。
                     click("left")
                     lastTapT = t; lastTapX = p.x; lastTapY = p.y
                 }

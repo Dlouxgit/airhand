@@ -447,6 +447,17 @@ final class GestureTests: XCTestCase {
 
 extension GestureTests {
     @MainActor
+    func testTrackpadReleaseBeforeLongPressStillClicks() {
+        let g = Gestures(), o = Out()
+        let p = Gestures.P(id: 1, x: 100, y: 100)
+        g.out = o
+        g.down(p, 0)
+        g.up(p, 449)
+        XCTAssertEqual(o.events.filter { $0 != "move" }, ["left↓", "left↑"])
+        XCTAssertFalse(g.pressing)
+    }
+
+    @MainActor
     func testLongPressStartsLeftDragAndAllowsPreciseMovement() async throws {
         let pad = Gestures(), touch = Gestures(), padOut = Out(), touchOut = Out()
         touch.mode = .touch
@@ -456,13 +467,21 @@ extension GestureTests {
         let end = Gestures.P(id: 1, x: 102, y: 100)
         pad.down(start, 0)
         touch.down(start, 0)
-        try await Task.sleep(for: .milliseconds(380))
+        // 在同一主队列中检查两种长按定时器之间的状态。
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(375)) {
+                XCTAssertTrue(touch.pressing)
+                XCTAssertFalse(pad.pressing)
+                continuation.resume()
+            }
+        }
+        try await Task.sleep(for: .milliseconds(160))
         for (gesture, output) in [(pad, padOut), (touch, touchOut)] {
             XCTAssertTrue(gesture.pressing)
             let oldX = gesture.cursorX
-            gesture.move([end], 400)
+            gesture.move([end], 550)
             XCTAssertGreaterThan(gesture.cursorX, oldX)
-            gesture.up(end, 450)
+            gesture.up(end, 600)
             XCTAssertFalse(gesture.pressing)
             XCTAssertEqual(output.events.filter { $0 != "move" }, ["left↓", "left↑"])
             XCTAssertEqual(output.events.suffix(2), ["move", "left↑"])
@@ -479,11 +498,11 @@ extension GestureTests {
         c.out = oc
         for g in [a,b,c] { g.down(p, 0) }
         c.cancel()
-        try await Task.sleep(for: .milliseconds(380))
+        try await Task.sleep(for: .milliseconds(540))
         a.cancel()
-        a.up(p, 450)
+        a.up(p, 550)
         b.floatingButton("left", down: true)
-        b.up(p, 450)
+        b.up(p, 550)
         XCTAssertTrue(b.pressing)
         b.floatingButton("left", down: false)
         for o in [oa,ob] { XCTAssertEqual(o.events.filter { $0 != "move" }, ["left↓", "left↑"]) }
