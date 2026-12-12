@@ -105,6 +105,58 @@ final class RemoteKeyboardTests: XCTestCase {
         XCTAssertFalse(page.functionKeys)
     }
 
+    @MainActor
+    func testComputerKeyboardSwipeAndTap() {
+        let page = InputPageState()
+        page.selected = .computer
+        func swipe(_ x: CGFloat, _ y: CGFloat = 0, from start: CGFloat = 150) -> KeyboardPageSwipe {
+            let gesture = KeyboardPageSwipe(page: page)
+            gesture.begin(at: CGPoint(x: 150, y: start), height: 368)
+            if gesture.state == .possible {
+                gesture.finish(at: CGPoint(x: 150 + x, y: start + y))
+            }
+            return gesture
+        }
+        let forward = swipe(-90, 8)
+        XCTAssertTrue(forward.delaysTouchesBegan)
+        XCTAssertTrue(forward.cancelsTouchesInView)
+        XCTAssertEqual(forward.state, .recognized)
+        XCTAssertTrue(page.functionKeys)
+        XCTAssertEqual(swipe(4, 2).state, .failed)
+        XCTAssertEqual(swipe(22).state, .recognized)
+        _ = swipe(60, 100)
+        _ = swipe(-90)
+        XCTAssertTrue(page.functionKeys)
+        XCTAssertEqual(swipe(80).state, .recognized)
+        XCTAssertFalse(page.functionKeys)
+        XCTAssertEqual(swipe(-80, from: 16).state, .failed)
+        XCTAssertEqual(swipe(-80, from: 360).state, .failed)
+        page.selected = .shortcuts
+        XCTAssertEqual(swipe(-80).state, .failed)
+        XCTAssertFalse(page.functionKeys)
+    }
+
+    @MainActor
+    func testKeyboardHoldAndSecondFingerReleaseKeysToControls() async throws {
+        let page = InputPageState()
+        page.selected = .computer
+        let start = CGPoint(x: 150, y: 80)
+        let held = KeyboardPageSwipe(page: page)
+        held.begin(at: start, height: 220)
+        let chord = KeyboardPageSwipe(page: page)
+        chord.begin(at: start, height: 220)
+        chord.begin(at: CGPoint(x: 80, y: 130), height: 220)
+        XCTAssertEqual(chord.state, .failed)
+        let slowSwipe = KeyboardPageSwipe(page: page)
+        slowSwipe.begin(at: start, height: 220)
+        slowSwipe.track(CGPoint(x: 128, y: 80))
+        try await Task.sleep(for: .milliseconds(220))
+        XCTAssertEqual(held.state, .failed)
+        XCTAssertEqual(slowSwipe.state, .possible)
+        slowSwipe.finish(at: CGPoint(x: 60, y: 82))
+        XCTAssertTrue(page.functionKeys)
+    }
+
     func testOneShotModifierAndIMEText() {
         let keyboard = KeyboardState()
         var events: [JSON] = []

@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 import Observation
 
 /// 画面还没来、断线重连、对方离线、会话结束时盖在画面上的那一层
@@ -164,6 +165,92 @@ enum InputPage: String, CaseIterable {
     }
     var functionKeys = false
     var os = OsKind.unknown
+
+    func showFunctions(_ enabled: Bool) {
+        guard selected == .computer, functionKeys != enabled else { return }
+        functionKeys = enabled
+        UISelectionFeedbackGenerator().selectionChanged()
+    }
+}
+
+/// 在按键收到 touchDown 之前区分翻页和打字。轻点松手、静止按住或第二指加入时交还按键。
+final class KeyboardPageSwipe: UIGestureRecognizer {
+    private let page: InputPageState
+    private var origin: CGPoint?
+    private var hold: DispatchWorkItem?
+    private var moved = false
+
+    init(page: InputPageState) {
+        self.page = page
+        super.init(target: nil, action: nil)
+        delaysTouchesBegan = true
+        cancelsTouchesInView = true
+        allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard touches.count == 1, let touch = touches.first, let view else {
+            state = .failed
+            return
+        }
+        begin(at: touch.location(in: view), height: view.bounds.height - view.safeAreaInsets.bottom)
+    }
+
+    func begin(at point: CGPoint, height: CGFloat) {
+        // 顶部标签和底部分页条各自处理手势。
+        guard origin == nil, page.selected == .computer,
+              point.y >= RemoteInputPanel.tabHeight(height),
+              point.y < height - RemoteInputPanel.pagerHeight(height) else {
+            state = .failed
+            return
+        }
+        origin = point
+        let timeout = DispatchWorkItem { [weak self] in
+            guard let self, self.state == .possible, !self.moved else { return }
+            self.state = .failed
+        }
+        hold = timeout
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(160), execute: timeout)
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        if let touch = touches.first { track(touch.location(in: view)) }
+    }
+
+    func track(_ point: CGPoint) {
+        guard let origin, !moved else { return }
+        moved = hypot(point.x - origin.x, point.y - origin.y) >= 12
+        if moved { hold?.cancel() }
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard let touch = touches.first else { state = .failed; return }
+        finish(at: touch.location(in: view))
+    }
+
+    func finish(at point: CGPoint) {
+        hold?.cancel()
+        track(point)
+        guard let origin, moved else { state = .failed; return }
+        // 大幅移动即使未达到翻页距离，也不能误触起点的按键。
+        state = .recognized
+        let dx = point.x - origin.x, dy = point.y - origin.y
+        if abs(dx) >= 36 && abs(dx) > 1.5 * abs(dy) {
+            page.showFunctions(dx < 0)
+        }
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        state = .failed
+    }
+
+    override func reset() {
+        hold?.cancel()
+        hold = nil
+        origin = nil
+        moved = false
+        super.reset()
+    }
 }
 
 private struct InputTabs: View {
@@ -565,7 +652,7 @@ private struct ComputerKeyboard: View {
     }
 }
 
-/// 底部分页只切换电脑键盘的字母和功能键。滑动区域避开按键，防止误发字符。
+/// 按键区与底部分页条共享当前电脑键盘页。
 struct RemoteInputPanel: View {
     let state: KeyboardState
     let page: InputPageState
@@ -573,16 +660,13 @@ struct RemoteInputPanel: View {
     let hide: () -> Void
     let edit: (SavedShortcut) -> Void
 
-    private func showFunctions(_ enabled: Bool) {
-        guard page.functionKeys != enabled else { return }
-        page.functionKeys = enabled
-        UISelectionFeedbackGenerator().selectionChanged()
-    }
+    static func tabHeight(_ height: CGFloat) -> CGFloat { height < 260 ? 32 : 42 }
+    static func pagerHeight(_ height: CGFloat) -> CGFloat { height < 260 ? 22 : 28 }
 
     private func pager(height: CGFloat) -> some View {
         HStack(spacing: 0) {
             ForEach([false, true], id: \.self) { functions in
-                Button { showFunctions(functions) } label: {
+                Button { page.showFunctions(functions) } label: {
                     Capsule().fill(.white.opacity(page.functionKeys == functions ? 1 : 0.43))
                         .frame(width: 21, height: 4)
                         .frame(width: 31, height: height).contentShape(Rectangle())
@@ -596,27 +680,27 @@ struct RemoteInputPanel: View {
         .contentShape(Rectangle())
         .highPriorityGesture(DragGesture(minimumDistance: 14).onEnded { value in
             if abs(value.translation.width) > abs(value.translation.height) {
-                showFunctions(value.translation.width < 0)
+                page.showFunctions(value.translation.width < 0)
             }
         })
     }
 
     var body: some View {
         GeometryReader { proxy in
-            panel(compact: proxy.size.height < 260)
+            panel(height: proxy.size.height)
         }
         .background(Color.black)
         .ignoresSafeArea(.container, edges: .top)
         .preferredColorScheme(.dark)
     }
 
-    private func panel(compact: Bool) -> some View {
+    private func panel(height: CGFloat) -> some View {
         VStack(spacing: 0) {
-            InputTabs(height: compact ? 32 : 42, page: page, switchPage: switchPage, hide: hide)
+            InputTabs(height: Self.tabHeight(height), page: page, switchPage: switchPage, hide: hide)
             if page.selected == .computer {
                 ComputerKeyboard(state: state, os: page.os, functions: page.functionKeys)
-                    .padding(.top, compact ? 4 : 8)
-                pager(height: compact ? 22 : 28)
+                    .padding(.top, height < 260 ? 4 : 8)
+                pager(height: Self.pagerHeight(height))
             } else if page.selected == .shortcuts {
                 ShortcutInputPanel(state: state, os: page.os, edit: edit)
             }

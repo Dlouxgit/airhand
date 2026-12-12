@@ -385,6 +385,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         remoteInput.view.backgroundColor = .black
         remoteInput.view.translatesAutoresizingMaskIntoConstraints = false
         remoteInputView.addSubview(remoteInput.view)
+        remoteInputView.addGestureRecognizer(KeyboardPageSwipe(page: inputPage))
         NSLayoutConstraint.activate([
             remoteInput.view.topAnchor.constraint(equalTo: remoteInputView.topAnchor),
             remoteInput.view.leadingAnchor.constraint(equalTo: remoteInputView.leadingAnchor),
