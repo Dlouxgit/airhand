@@ -141,106 +141,278 @@ struct NavKeysBar: View {
     }
 }
 
-/// 键盘那里现在是系统键盘（0）还是快捷键面板（1）
-@Observable final class InputPageState { var selected = 0 }
+enum InputPage: String, CaseIterable {
+    case input = "keyboard_ime", shortcuts = "menu_shortcuts", computer = "keyboard_computer"
 
-/// 软键盘上面的一排特殊键：Esc、Tab、Ctrl、Alt、Shift、Win（Mac 上是 ⌘）、方向键、Home / End、PgUp / PgDn、Del、F1–F12。
-/// 控制电脑时右边多一个“快捷键”：点了把系统键盘换成快捷键面板（`ShortcutInputPanel`），这时它变成“键盘”，再点换回来
-struct KeyBar: View {
-    let state: KeyboardState
-    let os: OsKind
+    func swiping(_ translation: CGSize) -> InputPage {
+        guard abs(translation.width) > 36, abs(translation.width) > abs(translation.height) * 1.5,
+              let index = Self.allCases.firstIndex(of: self) else { return self }
+        let next = index + (translation.width > 0 ? 1 : -1)
+        return Self.allCases.indices.contains(next) ? Self.allCases[next] : self
+    }
+}
+
+@Observable final class InputPageState {
+    var selected = InputPage.input
+    var os = OsKind.unknown
+}
+
+/// 系统键盘和自定义面板共用同一排标签。只在标签栏识别横滑，特殊键可以独立横向滚动。
+private struct InputTabs: View {
     let page: InputPageState
-    let switchPage: (Int) -> Void
+    let switchPage: (InputPage) -> Void
     let hide: () -> Void
 
-    private let keys: [String] = ["Escape", "Tab", "MOD:ControlLeft", "MOD:AltLeft", "MOD:ShiftLeft", "MOD:MetaLeft",
-                                  "ArrowLeft", "ArrowUp", "ArrowDown", "ArrowRight", "Home", "End", "PageUp", "PageDown", "Delete"]
+    private func select(_ next: InputPage) {
+        guard next != page.selected else { return }
+        UISelectionFeedbackGenerator().selectionChanged()
+        switchPage(next)
+    }
+
+    var body: some View {
+        HStack(spacing: 4) {
+            HStack(spacing: 2) {
+                ForEach(InputPage.allCases, id: \.self) { item in
+                    let active = item == page.selected
+                    Button { select(item) } label: {
+                        Text(L.t(item.rawValue))
+                            .font(.system(size: 14, weight: active ? .semibold : .medium))
+                            .lineLimit(1).minimumScaleFactor(0.75)
+                            .foregroundStyle(.white.opacity(active ? 1 : 0.68))
+                            .frame(maxWidth: .infinity, minHeight: 32)
+                            .background(.white.opacity(active ? 0.14 : 0), in: RoundedRectangle(cornerRadius: 10))
+                            .frame(height: 44).contentShape(Rectangle())
+                    }
+                    .accessibilityAddTraits(active ? .isSelected : [])
+                }
+            }
+            .contentShape(Rectangle())
+            .highPriorityGesture(DragGesture(minimumDistance: 20).onEnded { value in
+                select(page.selected.swiping(value.translation))
+            })
+            DismissKeyboardButton(hide: hide)
+        }
+        .buttonStyle(.plain)
+        .padding(.leading, 8)
+    }
+}
+
+private struct DismissKeyboardButton: View {
+    let hide: () -> Void
+
+    var body: some View {
+        Button(action: hide) {
+            Image(systemName: "keyboard.chevron.compact.down")
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(.white.opacity(0.85))
+                .frame(width: 46, height: 44).contentShape(Rectangle())
+        }
+        .accessibilityLabel(L.t("hide_keyboard"))
+    }
+}
+
+/// 输入法保留 iOS 原生键盘和组字。手指横滑下面的键条可以找到方向键和 F 键。
+struct KeyBar: View {
+    let state: KeyboardState
+    let page: InputPageState
+    let switchPage: (InputPage) -> Void
+    let hide: () -> Void
+
+    private static let keys = ["Escape", "Tab"] + KeyboardState.mods
+        + ["ArrowLeft", "ArrowUp", "ArrowDown", "ArrowRight", "Home", "End", "PageUp", "PageDown", "Delete"]
         + (1...12).map { "F\($0)" }
 
     var body: some View {
+        let desktop = ShortcutProfiles.supports(page.os)
         VStack(spacing: 0) {
             if !state.composing.isEmpty {
                 Text(state.composing).font(.callout).foregroundStyle(.white)
-                    .padding(.horizontal, 12).padding(.vertical, 4)
-                    .background(Theme.c2.opacity(0.5), in: Capsule())
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 8).padding(.bottom, 4)
+                    .lineLimit(1).padding(.horizontal, 12).padding(.vertical, 4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
+            if desktop { InputTabs(page: page, switchPage: switchPage, hide: hide) }
             HStack(spacing: 0) {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(keys, id: \.self) { k in
-                            if k.hasPrefix("MOD:") {
-                                let m = String(k.dropFirst(4))
-                                let st = state.state(m)
-                                keyButton(KeyMap.label(m, os: os), highlight: st) {
-                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                    state.toggle(m)
-                                }
-                            } else {
-                                keyButton(KeyMap.label(k, os: os), highlight: .off) {
-                                    UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.6)
-                                    state.press(k)
-                                }
-                            }
+                    HStack(spacing: 5) {
+                        ForEach(Self.keys, id: \.self) { code in
+                            RemoteKey(code: code, os: page.os, state: state)
+                                .frame(width: 45, height: 39)
                         }
                     }
                     .padding(.horizontal, 8)
                 }
-                if ShortcutProfiles.supports(os) {
-                    keyButton(L.t(page.selected == 1 ? "menu_keyboard" : "menu_shortcuts"), highlight: .off) {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        switchPage(page.selected == 1 ? 0 : 1)
-                    }
-                    .padding(.leading, 6)
-                }
-                Button(action: hide) {
-                    Image(systemName: "keyboard.chevron.compact.down").font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(.white).frame(width: 46, height: 40)
-                }
-                .accessibilityLabel(L.t("hide_keyboard"))
+                if !desktop { DismissKeyboardButton(hide: hide) }
             }
-            .frame(height: 50)
-            .background(.ultraThinMaterial)
+            .frame(height: 46)
         }
+        .background(Theme.bg)
         .preferredColorScheme(.dark)
-    }
-
-    private func keyButton(_ label: String, highlight: KeyboardState.Sticky, _ f: @escaping () -> Void) -> some View {
-        Button(action: f) {
-            Text(label).font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
-                .frame(minWidth: 42, minHeight: 36).padding(.horizontal, 6)
-                .background(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(highlight == .off ? Color.white.opacity(0.12) : (highlight == .locked ? Theme.c2 : Theme.c2.opacity(0.55)))
-                )
-                .overlay(alignment: .bottom) {
-                    if highlight == .locked { Capsule().fill(.white).frame(width: 14, height: 2).padding(.bottom, 3) }
-                }
-        }
-        .buttonStyle(.plain)
     }
 }
 
-/// 快捷键面板：选了“快捷键”时代替系统键盘（`SessionController` 把它设成输入框的 inputView）。
-/// 上面还是那排特殊键，下面一格格的快捷键，点了就发；“编辑”时可以改、上下移、删自己加的。
-/// 和菜单的快捷键页看同一份列表（`ShortcutStore`）
-struct ShortcutInputPanel: View {
+private struct RemoteKey: View {
+    let code: String
+    let os: OsKind
+    let state: KeyboardState
+
+    var body: some View {
+        let sticky = state.state(code)
+        FeedbackKey(sticky: sticky) {
+            state.tap(code)
+        } label: {
+            Text(KeyMap.label(code, os: os)).font(.system(size: 15, weight: .medium))
+                .lineLimit(1).minimumScaleFactor(0.62)
+        }
+        .buttonRepeatBehavior(code.hasPrefix("Arrow") || code == "Backspace" ? .enabled : .disabled)
+        .accessibilityValue(sticky == .off ? "" : L.t(sticky == .once ? "key_once" : "key_locked"))
+    }
+}
+
+/// 轻点也会在松开后亮一下，发送按键不等待动画。双击锁定的修饰键有短横线。
+private struct FeedbackKey<Label: View>: View {
+    var sticky: KeyboardState.Sticky = .off
+    let action: () -> Void
+    @ViewBuilder let label: () -> Label
+    @State private var pulse = 0
+
+    var body: some View {
+        Button {
+            action()
+            UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.7)
+            pulse += 1
+        } label: {
+            label().padding(.horizontal, 3)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(KeycapStyle(sticky: sticky, lit: pulse != 0))
+        .task(id: pulse) {
+            guard pulse != 0 else { return }
+            do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+            pulse = 0
+        }
+    }
+}
+
+private struct KeycapStyle: ButtonStyle {
+    let sticky: KeyboardState.Sticky
+    let lit: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        let active = sticky != .off
+        let pressed = configuration.isPressed
+        return configuration.label
+            .foregroundStyle(active ? Color.black : .white)
+            .background(.white.opacity(active ? 0.88 : (pressed ? 0.38 : (lit ? 0.28 : 0.13))),
+                        in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay(alignment: .bottom) {
+                if sticky == .locked { Capsule().fill(.black).frame(width: 14, height: 2).padding(.bottom, 3) }
+            }
+            .scaleEffect(pressed && !reduceMotion ? 0.94 : 1)
+            .animation(.easeOut(duration: 0.1), value: pressed)
+            .animation(.easeOut(duration: 0.1), value: lit)
+    }
+}
+
+/// 直接发送物理键码。字母、功能键和符号共用修饰键，Fn 和 #+= 只切换本地布局。
+struct ComputerKeyboard: View {
     let state: KeyboardState
     let os: OsKind
+    enum Layout { case letters, functions, symbols }
+    @State private var layout = Layout.letters
+
+    static let letters: [[String]] = [
+        "1234567890".map { "Digit\($0)" },
+        "QWERTYUIOP".map { "Key\($0)" },
+        "ASDFGHJKL".map { "Key\($0)" } + ["Backspace"],
+        ["ShiftLeft"] + "ZXCVBNM".map { "Key\($0)" } + ["Enter"]
+    ]
+    static let controls: [[String]] = [
+        ["Escape"] + (1...6).map { "F\($0)" },
+        ["Tab"] + (7...12).map { "F\($0)" },
+        ["Home", "PageUp", "ArrowUp", "PageDown", "End", "Delete", "Backspace"],
+        ["ShiftLeft", "CapsLock", "ArrowLeft", "ArrowDown", "ArrowRight", "Insert", "Enter"]
+    ]
+
+    static let symbols: [[String]] = [
+        "1234567890".map { "Digit\($0)" },
+        ["Backquote", "Minus", "Equal", "BracketLeft", "BracketRight", "Backslash"],
+        ["Semicolon", "Quote", "Comma", "Period", "Slash", "Backspace"],
+        ["ShiftLeft", "Escape", "Tab", "Delete", "Enter"]
+    ]
+
+    private var rows: [[String]] {
+        switch layout {
+        case .letters: return Self.letters
+        case .functions: return Self.controls
+        case .symbols: return Self.symbols
+        }
+    }
+
+    private func toggle(_ target: Layout, title: String) -> some View {
+        FeedbackKey { layout = layout == target ? .letters : target } label: {
+            Text(layout == target ? "ABC" : title).font(.system(size: 14, weight: .semibold))
+                .lineLimit(1).minimumScaleFactor(0.75)
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 5) {
+            ForEach(rows.indices, id: \.self) { i in
+                HStack(spacing: 4) {
+                    ForEach(rows[i], id: \.self) { code in
+                        RemoteKey(code: code, os: os, state: state)
+                    }
+                }
+            }
+            HStack(spacing: 4) {
+                toggle(.functions, title: "Fn")
+                toggle(.symbols, title: "#+=")
+                let extra = layout == .functions ? ["PrintScreen", "Backquote"] : ["ArrowLeft", "ArrowRight"]
+                ForEach(["ControlLeft", "AltLeft", "MetaLeft", "Space"] + extra, id: \.self) { code in
+                    RemoteKey(code: code, os: os, state: state)
+                }
+            }
+        }
+        .padding(.horizontal, 6).padding(.bottom, 6)
+    }
+}
+
+/// 两个自定义页共用同一个 inputView，切换时不重建键盘。
+struct RemoteInputPanel: View {
+    let state: KeyboardState
     let page: InputPageState
-    let switchPage: (Int) -> Void
+    let switchPage: (InputPage) -> Void
     let hide: () -> Void
     let edit: (SavedShortcut) -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            InputTabs(page: page, switchPage: switchPage, hide: hide)
+            if page.selected == .computer {
+                ComputerKeyboard(state: state, os: page.os)
+            } else if page.selected == .shortcuts {
+                ShortcutInputPanel(state: state, os: page.os, edit: edit)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(Theme.bg)
+        .ignoresSafeArea(.container, edges: .top)
+        .preferredColorScheme(.dark)
+    }
+}
+
+private struct ShortcutInputPanel: View {
+    let state: KeyboardState
+    let os: OsKind
+    let edit: (SavedShortcut) -> Void
     @State private var editing = false
-    @State private var flashedShortcut: String?
-    @State private var flashGeneration = 0
 
     var body: some View {
         let store = ShortcutStore.shared
         let items = store.list(for: os)
         VStack(spacing: 0) {
-            KeyBar(state: state, os: os, page: page, switchPage: switchPage, hide: hide)
-
             HStack {
                 Button { edit(SavedShortcut.custom()) } label: {
                     Label(L.t("shortcut_add"), systemImage: "plus")
@@ -285,24 +457,13 @@ struct ShortcutInputPanel: View {
                             }
                         }
                     } else {
-                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 158), spacing: 8)], spacing: 8) {
                             ForEach(items) { item in
-                                Button {
-                                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                                    state.chord(item.codes)
-                                    flashGeneration += 1
-                                    let generation = flashGeneration
-                                    flashedShortcut = item.id
-                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) {
-                                        if flashGeneration == generation { flashedShortcut = nil }
-                                    }
-                                } label: {
-                                    Text(item.label())
-                                        .font(.subheadline.weight(.medium))
-                                        .foregroundStyle(.white)
-                                        .frame(maxWidth: .infinity, minHeight: 40)
+                                FeedbackKey { state.chord(item.codes) } label: {
+                                    Text(item.label()).font(.subheadline.weight(.medium))
+                                        .lineLimit(2).minimumScaleFactor(0.8)
                                 }
-                                .buttonStyle(ShortcutTileStyle(highlighted: flashedShortcut == item.id))
+                                .frame(height: 44)
                             }
                         }
                     }
@@ -311,10 +472,6 @@ struct ShortcutInputPanel: View {
                 .padding(.bottom, 10)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(Theme.bg)
-        .ignoresSafeArea(.container, edges: .top)
-        .preferredColorScheme(.dark)
     }
 
     private func action(_ icon: String, _ label: String, disabled: Bool = false,
@@ -326,20 +483,6 @@ struct ShortcutInputPanel: View {
         .buttonStyle(.plain)
         .accessibilityLabel(label)
         .disabled(disabled)
-    }
-}
-
-private struct ShortcutTileStyle: ButtonStyle {
-    let highlighted: Bool
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .background(
-                Color.white.opacity(configuration.isPressed ? 0.29 : (highlighted ? 0.23 : 0.12)),
-                in: RoundedRectangle(cornerRadius: 9)
-            )
-            .scaleEffect(configuration.isPressed ? 0.97 : 1)
-            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
 

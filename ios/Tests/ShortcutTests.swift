@@ -37,3 +37,46 @@ final class ShortcutTests: XCTestCase {
         XCTAssertEqual(merged.count, defaults.count + 1)
     }
 }
+
+final class RemoteKeyboardTests: XCTestCase {
+    func testSwipePagesAndIgnoreVerticalScroll() {
+        let right = CGSize(width: 60, height: 8)
+        let left = CGSize(width: -60, height: 8)
+        XCTAssertEqual(InputPage.input.swiping(right), .shortcuts)
+        XCTAssertEqual(InputPage.shortcuts.swiping(right), .computer)
+        XCTAssertEqual(InputPage.computer.swiping(right), .computer)
+        XCTAssertEqual(InputPage.computer.swiping(left), .shortcuts)
+        XCTAssertEqual(InputPage.shortcuts.swiping(left), .input)
+        XCTAssertEqual(InputPage.input.swiping(left), .input)
+        XCTAssertEqual(InputPage.shortcuts.swiping(CGSize(width: 50, height: 80)), .shortcuts)
+        XCTAssertEqual(InputPage.input.swiping(CGSize(width: 12, height: 0)), .input)
+    }
+
+    func testOneShotModifierAndIMEText() {
+        let keyboard = KeyboardState()
+        var events: [JSON] = []
+        keyboard.send = { events += $0 }
+        keyboard.tap("MetaLeft")
+        XCTAssertTrue(events.isEmpty)
+        keyboard.tap("KeyC")
+        XCTAssertEqual(events.map { $0.str("code") }, ["MetaLeft", "KeyC", "KeyC", "MetaLeft"])
+        XCTAssertEqual(events.map { $0["down"] as? Bool }, [true, true, false, false])
+        keyboard.text("中文")
+        XCTAssertEqual(events.last?.str("text"), "中文")
+        XCTAssertEqual(keyboard.state("MetaLeft"), .off)
+    }
+
+    func testLockedModifierAcrossFunctionKeys() {
+        let keyboard = KeyboardState()
+        var codes: [String] = []
+        keyboard.send = { codes += $0.compactMap { $0.str("code") } }
+        keyboard.tap("ControlLeft")
+        keyboard.tap("ControlLeft")
+        keyboard.tap("F5")
+        keyboard.tap("ArrowLeft")
+        keyboard.tap("ControlLeft")
+        keyboard.tap("Enter")
+        XCTAssertEqual(codes, ["ControlLeft", "F5", "F5", "ControlLeft",
+                               "ControlLeft", "ArrowLeft", "ArrowLeft", "ControlLeft", "Enter", "Enter"])
+    }
+}

@@ -117,6 +117,10 @@ final class KeyboardState {
         }
     }
 
+    func tap(_ code: String) {
+        if Self.mods.contains(code) { toggle(code) } else { press(code) }
+    }
+
     private var active: [String] { Self.mods.filter { state($0) != .off } }
 
     private func consumeOnce() {
@@ -166,8 +170,8 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
     private var bannerHost: UIHostingController<SessionBanner>!
     private var navHost: UIHostingController<NavKeysBar>?
     private var accessory: UIHostingController<KeyBar>!
-    private var shortcutsInput: UIHostingController<ShortcutInputPanel>!
-    private var shortcutsInputView: UIInputView!
+    private var remoteInput: UIHostingController<RemoteInputPanel>!
+    private var remoteInputView: UIInputView!
 
     private var zoom: CGFloat = 1
     private var offset: CGPoint = .zero
@@ -258,32 +262,33 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         keyField.onEnter = { [weak self] in self?.keyboard.press("Enter") }
         keyField.onComposing = { [weak self] s in self?.keyboard.composing = s }
         keyField.onPresses = { [weak self] p, down in self?.hardwareKeys(p, down) ?? false }
-        shortcutsInput = UIHostingController(rootView: ShortcutInputPanel(
-            state: keyboard, os: session.os, page: inputPage,
+        inputPage.os = session.os
+        remoteInput = UIHostingController(rootView: RemoteInputPanel(
+            state: keyboard, page: inputPage,
             switchPage: { [weak self] page in self?.setInputPage(page) },
             hide: { [weak self] in self?.setKeyboard(false) },
             edit: { [weak self] item in self?.editShortcut(item) }
         ))
-        shortcutsInputView = UIInputView(frame: CGRect(x: 0, y: 0, width: view.bounds.width, height: 300),
+        remoteInputView = UIInputView(frame: CGRect(x: 0, y: 0, width: view.bounds.width, height: 300),
                                          inputViewStyle: .keyboard)
-        shortcutsInputView.backgroundColor = UIColor(Theme.bg)
-        shortcutsInput.view.backgroundColor = UIColor(Theme.bg)
-        shortcutsInput.view.translatesAutoresizingMaskIntoConstraints = false
-        shortcutsInputView.addSubview(shortcutsInput.view)
+        remoteInputView.backgroundColor = UIColor(Theme.bg)
+        remoteInput.view.backgroundColor = UIColor(Theme.bg)
+        remoteInput.view.translatesAutoresizingMaskIntoConstraints = false
+        remoteInputView.addSubview(remoteInput.view)
         NSLayoutConstraint.activate([
-            shortcutsInput.view.topAnchor.constraint(equalTo: shortcutsInputView.topAnchor),
-            shortcutsInput.view.leadingAnchor.constraint(equalTo: shortcutsInputView.leadingAnchor),
-            shortcutsInput.view.trailingAnchor.constraint(equalTo: shortcutsInputView.trailingAnchor),
-            shortcutsInput.view.bottomAnchor.constraint(equalTo: shortcutsInputView.bottomAnchor)
+            remoteInput.view.topAnchor.constraint(equalTo: remoteInputView.topAnchor),
+            remoteInput.view.leadingAnchor.constraint(equalTo: remoteInputView.leadingAnchor),
+            remoteInput.view.trailingAnchor.constraint(equalTo: remoteInputView.trailingAnchor),
+            remoteInput.view.bottomAnchor.constraint(equalTo: remoteInputView.bottomAnchor)
         ])
         accessory = UIHostingController(rootView: KeyBar(
-            state: keyboard, os: session.os, page: inputPage,
+            state: keyboard, page: inputPage,
             switchPage: { [weak self] page in self?.setInputPage(page) },
             hide: { [weak self] in self?.setKeyboard(false) }
         ))
         accessory.view.backgroundColor = .clear
         accessory.sizingOptions = [.intrinsicContentSize]
-        accessory.view.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: 54)
+        accessory.view.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: ShortcutProfiles.supports(session.os) ? 90 : 46)
         accessory.view.autoresizingMask = [.flexibleWidth]
         keyField.inputAccessoryView = accessory.view
         view.addSubview(keyField)
@@ -591,6 +596,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
     /// 操作方式：手机（能接收触摸就多点触摸，否则直通），电脑按设置（自动 = 触控板）或者菜单里的选择
     private func updateMode() {
         let os = session.os
+        inputPage.os = os
         if os.isPhone {
             gestures.mode = (session.hello?.touch ?? false) ? .multitouch : .passthrough
         } else {
@@ -887,24 +893,24 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
             keyField.becomeFirstResponder()
         } else {
             keyField.resignFirstResponder()
-            setInputPage(0)
+            setInputPage(.input)
             becomeFirstResponder()
         }
         updateOverlay()
     }
 
-    /// 键盘那里换成快捷键面板（1）或者系统键盘（0）。面板和刚才的系统键盘一样高，横屏时也不会盖住大半个画面
-    private func setInputPage(_ page: Int) {
-        guard inputPage.selected != page else { return }
+    private func setInputPage(_ page: InputPage) {
+        let previous = inputPage.selected
+        guard previous != page else { return }
         inputPage.selected = page
-        if page == 1 {
+        guard previous == .input || page == .input else { return }
+        if page != .input {
             let h = systemKeyboardHeight > 0 ? systemKeyboardHeight - view.safeAreaInsets.bottom : 300
-            shortcutsInputView.frame.size.height = min(max(h, 220), view.bounds.height * 0.6)
+            remoteInputView.frame.size.height = min(max(h, 250), view.bounds.height * 0.62)
         }
-        accessory.view.frame.size.height = 54
         accessory.view.invalidateIntrinsicContentSize()
-        keyField.inputAccessoryView = page == 1 ? nil : accessory.view
-        keyField.inputView = page == 1 ? shortcutsInputView : nil
+        keyField.inputAccessoryView = page == .input ? accessory.view : nil
+        keyField.inputView = page == .input ? nil : remoteInputView
         if keyField.isFirstResponder { keyField.reloadInputViews() }
     }
 
@@ -917,7 +923,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
             save: { changed in ShortcutStore.shared.upsert(changed, for: os) },
             close: { [weak self] in
                 self?.dismiss(animated: true) { [weak self] in
-                    self?.setInputPage(1)
+                    self?.setInputPage(.shortcuts)
                     self?.setKeyboard(true)
                 }
             }
@@ -933,7 +939,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
             let local = view.convert(f, from: nil)
             h = max(0, view.bounds.maxY - local.minY)
         }
-        if inputPage.selected == 0, h > 0 { systemKeyboardHeight = h }
+        if inputPage.selected == .input, h > 0 { systemKeyboardHeight = h }
         if h == keyboardHeight { return }
         keyboardHeight = h
         updateOverlay()
