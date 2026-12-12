@@ -640,22 +640,8 @@ private struct ShortcutInputPanel: View {
         let store = ShortcutStore.shared
         let items = store.list(for: os)
         VStack(spacing: 0) {
-            HStack {
-                Button { edit(SavedShortcut.custom()) } label: {
-                    Label(L.t("shortcut_add"), systemImage: "plus")
-                }
-                Spacer()
-                Button(editing ? L.t("done") : L.t("shortcut_manage")) {
-                    editing.toggle()
-                }
-            }
-            .font(.subheadline.weight(.medium))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 14)
-            .frame(height: 38)
-
             ScrollView {
-                Group {
+                VStack(spacing: 8) {
                     if editing {
                         LazyVStack(spacing: 6) {
                             ForEach(Array(items.indices), id: \.self) { index in
@@ -673,13 +659,13 @@ private struct ShortcutInputPanel: View {
                                     if item.isCustom {
                                         action("trash", L.t("delete")) { store.delete(item, for: os) }
                                     } else {
-                                        Color.clear.frame(width: 36, height: 40)
+                                        Color.clear.frame(width: 40, height: 44)
                                     }
                                 }
                                 .foregroundStyle(.white)
                                 .padding(.leading, 12)
                                 .padding(.trailing, 4)
-                                .frame(height: 42)
+                                .frame(height: 48)
                                 .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 9))
                             }
                         }
@@ -690,22 +676,43 @@ private struct ShortcutInputPanel: View {
                                     Text(item.label()).font(.subheadline.weight(.medium))
                                         .lineLimit(2).minimumScaleFactor(0.8)
                                 }
-                                .frame(height: 44)
+                                .frame(height: 54)
                             }
                         }
+                        managementBar
                     }
                 }
                 .padding(.horizontal, 10)
-                .padding(.bottom, 10)
+                .padding(.vertical, 8)
+            }
+            .id(editing)
+            // 常用按键优先占用可视区域，编辑时始终能点到“完成”。
+            if editing { managementBar.padding(.horizontal, 10) }
+        }
+    }
+
+    private var managementBar: some View {
+        HStack {
+            Button { edit(SavedShortcut.custom()) } label: {
+                Label(L.t("shortcut_add"), systemImage: "plus")
+                    .frame(minHeight: 44).contentShape(Rectangle())
+            }
+            Spacer()
+            Button { editing.toggle() } label: {
+                Text(L.t(editing ? "done" : "shortcut_manage"))
+                    .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
             }
         }
+        .font(.subheadline.weight(.medium))
+        .foregroundStyle(.white.opacity(editing ? 1 : 0.8))
+        .padding(.horizontal, 4)
     }
 
     private func action(_ icon: String, _ label: String, disabled: Bool = false,
                         _ perform: @escaping () -> Void) -> some View {
         Button(action: perform) {
             Image(systemName: icon).font(.system(size: 15, weight: .medium))
-                .frame(width: 36, height: 40).contentShape(Rectangle())
+                .frame(width: 40, height: 44).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
