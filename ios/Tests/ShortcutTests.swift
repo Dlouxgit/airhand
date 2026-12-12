@@ -58,13 +58,40 @@ final class RemoteKeyboardTests: XCTestCase {
         for os in [OsKind.mac, .windows, .linux] {
             let page = InputPageState()
             page.os = os
-            let bar = KeyBar(state: KeyboardState(), page: page, switchPage: { _ in }, hide: {})
+            let keyboard = KeyboardState()
+            let bar = KeyBar(state: keyboard, page: page, switchPage: { _ in }, hide: {})
             let host = UIHostingController(rootView: bar)
             host.safeAreaRegions = []
             let size = host.sizeThatFits(in: CGSize(width: 393, height: 200))
             XCTAssertEqual(size.height, 42, accuracy: 1)
             XCTAssertEqual(KeyBar.height(for: os), size.height, accuracy: 1)
+            keyboard.composing = "ru tu"
+            XCTAssertEqual(host.sizeThatFits(in: CGSize(width: 393, height: 200)).height, 42, accuracy: 1)
         }
+    }
+
+    @MainActor
+    func testPinyinPreviewStaysAboveKeyboardAndClearsOnCommit() {
+        let preview = CompositionPreview()
+        let field = KeyField()
+        let area = CGRect(x: 12, y: 55, width: 369, height: 378)
+        var sent = [String]()
+        field.onComposing = { preview.update($0, in: area) }
+        field.onText = { sent.append($0) }
+        field.setMarkedText("ru tu", selectedRange: NSRange(location: 5, length: 0))
+        field.sendActions(for: .editingChanged)
+        XCTAssertEqual(preview.text, "ru tu")
+        XCTAssertTrue(sent.isEmpty)
+        XCTAssertFalse(preview.isHidden)
+        XCTAssertFalse(preview.isUserInteractionEnabled)
+        XCTAssertTrue(area.contains(preview.frame))
+        preview.update(String(repeating: "ru tu ", count: 30), in: area)
+        XCTAssertTrue(area.contains(preview.frame))
+        field.text = "如图"
+        field.unmarkText()
+        field.sendActions(for: .editingChanged)
+        XCTAssertTrue(preview.isHidden)
+        XCTAssertEqual(sent, ["如图"])
     }
 
     func testComputerPagesAreIndependentOfShortcuts() {

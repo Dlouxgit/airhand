@@ -100,6 +100,36 @@ final class KeyField: UITextField, UITextFieldDelegate {
     }
 }
 
+/// 组字预览独立于固定高度的 inputAccessoryView，避免把标签栏挤到候选词下方。
+final class CompositionPreview: UILabel {
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        font = .systemFont(ofSize: 17)
+        textColor = .white
+        textAlignment = .center
+        lineBreakMode = .byTruncatingHead
+        backgroundColor = UIColor.black.withAlphaComponent(0.85)
+        layer.cornerRadius = 9
+        clipsToBounds = true
+        isUserInteractionEnabled = false
+        isHidden = true
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func update(_ marked: String, in area: CGRect) {
+        guard !marked.isEmpty, area.width > 40, area.height >= 44 else {
+            text = nil
+            isHidden = true
+            return
+        }
+        if text != marked { text = marked }
+        let width = min(area.width - 24, ceil(intrinsicContentSize.width) + 24)
+        frame = CGRect(x: area.midX - width / 2, y: area.maxY - 44, width: width, height: 36)
+        isHidden = false
+    }
+}
+
 /// 电脑键盘支持多指按住和单次组合，输入法键条另支持轻点锁定。
 @Observable
 final class KeyboardState {
@@ -237,6 +267,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
     private let cursorLayer = CALayer()
     private let gestures = Gestures(slop: 8)
     private let keyField = KeyField()
+    private let compositionPreview = CompositionPreview()
     private let keyboard = KeyboardState()
     private let inputPage = InputPageState()
     private let game = GameLayerView()
@@ -336,7 +367,10 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         keyField.onText = { [weak self] t in self?.keyboard.text(t) }
         keyField.onBackspace = { [weak self] in self?.keyboard.press("Backspace") }
         keyField.onEnter = { [weak self] in self?.keyboard.press("Enter") }
-        keyField.onComposing = { [weak self] s in self?.keyboard.composing = s }
+        keyField.onComposing = { [weak self] s in
+            self?.keyboard.composing = s
+            self?.layoutCompositionPreview()
+        }
         keyField.onPresses = { [weak self] p, down in self?.hardwareKeys(p, down) ?? false }
         inputPage.os = session.os
         remoteInput = UIHostingController(rootView: RemoteInputPanel(
@@ -368,6 +402,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         accessory.view.autoresizingMask = [.flexibleWidth]
         keyField.inputAccessoryView = accessory.view
         view.addSubview(keyField)
+        view.addSubview(compositionPreview)
 
         menuButton.onTap = { [weak self] in self?.openMenu() }
         view.addSubview(menuButton)
@@ -599,6 +634,13 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
             nav.view.frame = CGRect(x: 0, y: b.height - h - keyboardHeight, width: b.width, height: h)
         }
         layoutVideo()
+        layoutCompositionPreview()
+    }
+
+    private func layoutCompositionPreview() {
+        let active = inputPage.selected == .input && keyField.isFirstResponder && keyboardHeight > 0
+        let area = availableRect().intersection(view.safeAreaLayoutGuide.layoutFrame)
+        compositionPreview.update(active ? keyboard.composing : "", in: area)
     }
 
     /// 画面能用的区域：去掉键盘和导航键
@@ -976,6 +1018,8 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         } else {
             keyboard.releaseAll()
             keyField.resignFirstResponder()
+            keyboard.composing = ""
+            layoutCompositionPreview()
             setInputPage(.input)
             becomeFirstResponder()
         }
@@ -987,6 +1031,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         guard previous != page else { return }
         keyboard.releaseAll()
         inputPage.selected = page
+        layoutCompositionPreview()
         guard previous == .input || page == .input else { return }
         if page != .input {
             let h = view.bounds.height > view.bounds.width ? 368 : max(230, systemKeyboardHeight - view.safeAreaInsets.bottom)

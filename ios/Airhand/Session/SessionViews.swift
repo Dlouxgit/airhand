@@ -236,12 +236,7 @@ struct KeyBar: View {
         + (1...12).map { "F\($0)" }
 
     var body: some View {
-        VStack(spacing: 0) {
-            if !state.composing.isEmpty {
-                Text(state.composing).font(.callout).foregroundStyle(.white)
-                    .lineLimit(1).padding(.horizontal, 12).padding(.vertical, 4)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
+        Group {
             if ShortcutProfiles.supports(page.os) {
                 InputTabs(page: page, switchPage: switchPage, hide: hide)
             } else {
