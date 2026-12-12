@@ -291,13 +291,11 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         menuButton.onTap = { [weak self] in self?.openMenu() }
         view.addSubview(menuButton)
         mobileControls.mouseButton = { [weak self] button, down in
-            guard let self, self.session.phase == .live, !self.session.viewOnly else { return }
-            if down && !self.relative { self.move(self.gestures.cursorX, self.gestures.cursorY) }
-            self.session.input([Input.button(button, down)])
+            self?.gestures.floatingButton(button, down: down)
         }
         mobileControls.wheel = { [weak self] dy in
-            guard let self, self.session.phase == .live, !self.session.viewOnly else { return }
-            self.session.input([Input.wheel(0, dy)])
+            self?.gestures.stopFling()
+            self?.wheel(0, dy)
         }
         mobileControls.keyboard = { [weak self] in self?.setKeyboard(true) }
         mobileControls.menu = { [weak self] in self?.openMenu() }
@@ -506,7 +504,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         super.viewDidLayoutSubviews()
         let b = view.bounds
         overlayHost.view.frame = b
-        mobileControls.layoutIn(b, safeBottom: view.safeAreaInsets.bottom, compact: b.width > b.height)
+        mobileControls.layoutIn(b, insets: view.safeAreaInsets)
         game.frame = availableRect()
         game.setNeedsLayout()
         menuButton.layoutIn(b.inset(by: view.safeAreaInsets))
@@ -524,7 +522,6 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
     private func availableRect() -> CGRect {
         var r = view.bounds
         r.size.height -= keyboardHeight
-        if !mobileControls.isHidden { r.size.height -= mobileControls.frame.height }
         if let nav = navHost, !nav.view.isHidden { r.size.height -= 52 + (keyboardHeight > 0 ? 0 : view.safeAreaInsets.bottom) }
         return r
     }
@@ -601,6 +598,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
             gestures.mode = m == "touch" ? .touch : .trackpad
         }
         gestures.relative = relative
+        mobileControls.setPointerMode(gestures.mode == .trackpad && !session.viewOnly)
         ui.effectiveMode = gestures.mode == .touch ? "touch" : (gestures.mode == .trackpad ? "trackpad" : "phone")
         setNeedsUpdateOfPrefersPointerLocked()
         updateCursorLayer()
@@ -1000,6 +998,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
     }
 
     @objc private func resignActive() {
+        mobileControls.releaseMouseButtons()
         game.releaseAll()
         releaseKeys()
         session.input([Input.releaseAll()])
@@ -1088,6 +1087,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
     // ───────────────────────────── 菜单 ─────────────────────────────
 
     private func openMenu() {
+        mobileControls.releaseMouseButtons()
         game.releaseAll()
         releaseKeys()
         let menu = SessionMenu(app: app, session: session, ui: ui, actions: SessionMenuActions(

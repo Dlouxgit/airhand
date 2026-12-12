@@ -45,7 +45,8 @@ final class Gestures {
     private(set) var cursorX: CGFloat = 0.5
     private(set) var cursorY: CGFloat = 0.5
 
-    var pressing: Bool { dragging }
+    private var heldButtons = Set<String>()
+    var pressing: Bool { dragging || !heldButtons.isEmpty }
 
     init(slop: CGFloat = 8) { self.slop = slop }
 
@@ -92,6 +93,27 @@ final class Gestures {
 
     // ───────────── 事件 ─────────────
 
+    /// A second finger on the trackpad only moves the pointer during a button hold.
+    /// Keep that finger in move-only mode even if the button lifts first.
+    func floatingButton(_ button: String, down: Bool) {
+        guard down else {
+            if heldButtons.remove(button) != nil { out?.button(button, false) }
+            return
+        }
+        guard mode == .trackpad, heldButtons.insert(button).inserted else { return }
+        stopFling()
+        lastTapT = -10_000
+        longTimer?.cancel()
+        if kind == .one { moved = true }
+        if kind == .two { twoMoved = true }
+        if button == "left" && dragging {
+            dragging = false // Transfer an ongoing double-tap drag to the button.
+            return
+        }
+        if !relative { out?.move(cursorX, cursorY) }
+        out?.button(button, true)
+    }
+
     func down(_ p: P, _ t: Double) {
         stopFling()
         guard let out else { return }
@@ -111,6 +133,7 @@ final class Gestures {
         switch mode {
         case .multitouch: break
         case .trackpad:
+            if !heldButtons.isEmpty { moved = true; return }
             doubleTapDrag = t - lastTapT < Self.doubleTapMs && hypot(p.x - lastTapX, p.y - lastTapY) < slop * 4
             if !doubleTapDrag { longTimer = after(Self.longPressMs) { [weak self] in self?.onLongPress() } }
         case .touch:

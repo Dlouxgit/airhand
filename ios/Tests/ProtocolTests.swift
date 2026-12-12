@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 @testable import Airhand
 
 /// 和 Rust、TypeScript、Kotlin 共用的协议样例（crates/airhand-link/tests/protocol.json）：iOS 的解析和拼法对不上就失败
@@ -308,6 +309,73 @@ final class GestureTests: XCTestCase {
         func ripple(_ p: CGPoint) {}
         func toggleKeyboard() { events.append("keyboard") }
         func touch(_ id: Int, _ phase: String, _ nx: CGFloat, _ ny: CGFloat) { events.append("touch-\(phase)") }
+    }
+
+    func testFloatingButtonDragWithEitherReleaseOrder() {
+        for buttonFirst in [true, false] {
+            let o = Out(), g = Gestures()
+            g.out = o
+            let a = Gestures.P(id: 1, x: 100, y: 100), b = Gestures.P(id: 1, x: 103, y: 100)
+            if buttonFirst { g.floatingButton("left", down: true) }
+            g.down(a, 0)
+            if !buttonFirst { g.floatingButton("left", down: true) }
+            g.move([b], 50)
+            XCTAssertGreaterThan(g.cursorX, 0.5)
+            if buttonFirst { g.floatingButton("left", down: false) }
+            g.up(b, 80)
+            g.floatingButton("left", down: false)
+            XCTAssertEqual(o.events.filter { $0 != "move" }, ["left↓", "left↑"])
+            XCTAssertFalse(g.pressing)
+        }
+    }
+
+    func testFloatingButtonsInRelativeMode() {
+        let o = Out(), g = Gestures()
+        g.out = o
+        g.relative = true
+        g.floatingButton("middle", down: true)
+        g.floatingButton("right", down: true)
+        g.floatingButton("middle", down: false)
+        g.floatingButton("right", down: false)
+        XCTAssertEqual(o.events, ["middle↓", "right↓", "middle↑", "right↑"])
+    }
+
+    func testWheelDragJitterTravelAndReversal() {
+        var drag = WheelDrag(startY: 50)
+        XCTAssertEqual(drag.delta(at: 51), 0)
+        XCTAssertFalse(drag.moved)
+        XCTAssertEqual(drag.delta(at: 10), 360)
+        XCTAssertEqual(drag.delta(at: 10), 0)
+        XCTAssertEqual(drag.delta(at: -10), 180)
+        XCTAssertEqual(drag.delta(at: 50), -540)
+        XCTAssertTrue(drag.moved)
+    }
+
+    @MainActor
+    func testFloatingControlsHitTestingAndRelease() throws {
+        let overlay = MobileControlsView()
+        var events: [String] = []
+        overlay.mouseButton = { events.append($0 + ($1 ? "↓" : "↑")) }
+        for wide in [false, true] {
+            let area = CGRect(x: 0, y: 0, width: wide ? 852 : 393, height: wide ? 393 : 852)
+            let safe = wide ? UIEdgeInsets(top: 0, left: 59, bottom: 21, right: 59)
+                            : UIEdgeInsets(top: 59, left: 0, bottom: 34, right: 0)
+            overlay.layoutIn(area, insets: safe)
+            XCTAssertNil(overlay.hitTest(CGPoint(x: area.midX, y: area.midY), with: nil))
+            for control in overlay.subviews {
+                XCTAssertTrue(area.inset(by: safe).contains(control.frame))
+                XCTAssertTrue(overlay.hitTest(control.center, with: nil) === control)
+                XCTAssertFalse(overlay.subviews.contains { $0 !== control && $0.frame.intersects(control.frame) })
+            }
+            let left = try XCTUnwrap(overlay.subviews.first { $0.accessibilityLabel == L.t("game_mouse_left") })
+            XCTAssertTrue(left.accessibilityActivate())
+            overlay.releaseMouseButtons()
+            overlay.setPointerMode(false)
+            XCTAssertNil(overlay.hitTest(left.center, with: nil))
+            XCTAssertEqual(overlay.subviews.filter { !$0.isHidden }.count, 2)
+            overlay.setPointerMode(true)
+        }
+        XCTAssertEqual(events, ["left↓", "left↑", "left↓", "left↑"])
     }
 
     func testTapIsLeftClick() {
