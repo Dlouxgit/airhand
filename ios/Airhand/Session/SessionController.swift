@@ -98,7 +98,7 @@ final class KeyField: UITextField, UITextFieldDelegate {
     }
 }
 
-/// 按住修饰键时可以多指组合；单独轻点一次粘滞、再点锁定、再点取消。
+/// 电脑键盘支持多指按住和单次组合，输入法键条另支持轻点锁定。
 @Observable
 final class KeyboardState {
     enum Sticky { case off, once, locked }
@@ -113,6 +113,12 @@ final class KeyboardState {
     @ObservationIgnored private var presses: [UUID: [String]] = [:]
     @ObservationIgnored private var modifierTap: UUID?
     private(set) var caps = false
+    private(set) var combinationMode = false
+
+    func setCombinationMode(_ enabled: Bool) {
+        releaseAll()
+        combinationMode = enabled
+    }
 
     var shifted: Bool {
         held.contains("ShiftLeft") || held.contains("ShiftRight") || state("ShiftLeft") != .off || state("ShiftRight") != .off
@@ -121,10 +127,15 @@ final class KeyboardState {
     func isDown(_ code: String) -> Bool { held.contains(code) }
 
     @discardableResult
-    func beginKey(_ code: String, shift: Bool = false) -> UUID {
+    func beginKey(_ code: String, shift: Bool = false, computer: Bool = false) -> UUID {
         let id = UUID()
         let modifier = Self.modifiers.contains(code)
-        modifierTap = modifier && presses.isEmpty ? id : nil
+        modifierTap = !computer && modifier && presses.isEmpty ? id : nil
+        // 组合键模式先在本机选中修饰键，直到主键按下才一起发出。
+        if computer && combinationMode && modifier {
+            mods[code] = self.state(code) == .off ? .once : .off
+            return id
+        }
         var keys = modifier ? [] : active
         if shift && !keys.contains("ShiftLeft") { keys.append("ShiftLeft") }
         keys.append(code)
@@ -334,8 +345,8 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         ))
         remoteInputView = UIInputView(frame: CGRect(x: 0, y: 0, width: view.bounds.width, height: 300),
                                          inputViewStyle: .keyboard)
-        remoteInputView.backgroundColor = UIColor(Theme.bg)
-        remoteInput.view.backgroundColor = UIColor(Theme.bg)
+        remoteInputView.backgroundColor = .black
+        remoteInput.view.backgroundColor = .black
         remoteInput.view.translatesAutoresizingMaskIntoConstraints = false
         remoteInputView.addSubview(remoteInput.view)
         NSLayoutConstraint.activate([
@@ -351,7 +362,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         ))
         accessory.view.backgroundColor = .clear
         accessory.sizingOptions = [.intrinsicContentSize]
-        accessory.view.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: ShortcutProfiles.supports(session.os) ? 90 : 46)
+        accessory.view.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: ShortcutProfiles.supports(session.os) ? 88 : 46)
         accessory.view.autoresizingMask = [.flexibleWidth]
         keyField.inputAccessoryView = accessory.view
         view.addSubview(keyField)
@@ -976,8 +987,8 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         inputPage.selected = page
         guard previous == .input || page == .input else { return }
         if page != .input {
-            let h = systemKeyboardHeight > 0 ? systemKeyboardHeight - view.safeAreaInsets.bottom : 300
-            remoteInputView.frame.size.height = min(max(h, 250), view.bounds.height * 0.62)
+            let h = view.bounds.height > view.bounds.width ? 368 : max(230, systemKeyboardHeight - view.safeAreaInsets.bottom)
+            remoteInputView.frame.size.height = min(h, view.bounds.height * 0.65)
         }
         accessory.view.invalidateIntrinsicContentSize()
         keyField.inputAccessoryView = page == .input ? accessory.view : nil

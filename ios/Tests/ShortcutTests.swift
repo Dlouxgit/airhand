@@ -42,10 +42,10 @@ final class RemoteKeyboardTests: XCTestCase {
     func testSwipePagesAndIgnoreVerticalScroll() {
         let right = CGSize(width: 60, height: 8)
         let left = CGSize(width: -60, height: 8)
-        XCTAssertEqual(InputPage.input.swiping(right), .shortcuts)
-        XCTAssertEqual(InputPage.shortcuts.swiping(right), .computer)
+        XCTAssertEqual(InputPage.input.swiping(right), .computer)
+        XCTAssertEqual(InputPage.shortcuts.swiping(right), .shortcuts)
         XCTAssertEqual(InputPage.computer.swiping(right), .computer)
-        XCTAssertEqual(InputPage.computer.swiping(left), .shortcuts)
+        XCTAssertEqual(InputPage.computer.swiping(left), .input)
         XCTAssertEqual(InputPage.shortcuts.swiping(left), .input)
         XCTAssertEqual(InputPage.input.swiping(left), .input)
         XCTAssertEqual(InputPage.shortcuts.swiping(CGSize(width: 50, height: 80)), .shortcuts)
@@ -98,6 +98,8 @@ extension RemoteKeyboardTests {
     func testTwoIndependentKeyContacts() {
         let state = KeyboardState(), shift = KeyContact(), letter = KeyContact()
         let sequence = capture(state)
+        shift.computer = true
+        letter.computer = true
         shift.keyboard = state
         letter.keyboard = state
         shift.code = "ShiftLeft"
@@ -113,6 +115,40 @@ extension RemoteKeyboardTests {
         XCTAssertFalse(state.shifted)
         letter.finish(tap: true)
         XCTAssertEqual(sequence(), ["ShiftLeft↓", "KeyA↓", "KeyA↑", "KeyB↓", "ShiftLeft↑", "KeyB↑"])
+    }
+
+    func testComputerKeyboardDoesNotLatchByDefault() {
+        let state = KeyboardState()
+        let sequence = capture(state)
+        XCTAssertFalse(state.combinationMode)
+        state.endKey(state.beginKey("ShiftLeft", computer: true), tap: true)
+        XCTAssertFalse(state.shifted)
+        state.endKey(state.beginKey("KeyA", computer: true), tap: true)
+        XCTAssertEqual(sequence(), ["ShiftLeft↓", "ShiftLeft↑", "KeyA↓", "KeyA↑"])
+    }
+
+    func testComputerComboSendsSelectedModifiersOnce() {
+        let state = KeyboardState()
+        let sequence = capture(state)
+        state.setCombinationMode(true)
+        func tap(_ code: String) {
+            state.endKey(state.beginKey(code, computer: true), tap: true)
+        }
+        tap("MetaLeft")
+        tap("ShiftLeft")
+        XCTAssertTrue(sequence().isEmpty)
+        XCTAssertTrue(state.shifted)
+        tap("KeyD")
+        tap("KeyA")
+        XCTAssertEqual(sequence(), ["MetaLeft↓", "ShiftLeft↓", "KeyD↓", "KeyD↑", "ShiftLeft↑", "MetaLeft↑",
+                                    "KeyA↓", "KeyA↑"])
+        tap("ShiftLeft")
+        tap("ShiftLeft")
+        XCTAssertFalse(state.shifted)
+        tap("MetaLeft")
+        state.setCombinationMode(false)
+        XCTAssertTrue(state.mods.isEmpty)
+        XCTAssertEqual(sequence().count, 8)
     }
 
     func testHeldModifierForSystemKeyboardAndOtherKeys() {
