@@ -6,7 +6,7 @@ The release workflow builds generic clients without a private relay address or c
 
 ## GitHub Actions builds
 
-In this fork, open **Actions → Release → Run workflow** on the default branch. A manual run builds the platform packages and stores them as Actions artifacts without publishing a Release or Docker images. Push a `vX.Y.Z` or `vX.Y.Z-rc.N` tag to publish all packages and Docker images. The workflow never reads relay configuration or signing keys from repository variables or secrets. The iOS IPA must be signed before installation; Android packages use an ephemeral debug signature and cannot update an installation signed with another key. The macOS packages are ad-hoc signed and not notarized.
+In this fork, open **Actions → Release → Run workflow** on the default branch. A manual run builds the Windows, Apple silicon macOS, iOS, and Android clients plus relay packages, and stores them as Actions artifacts without publishing a Release or Docker images. Push a `vX.Y.Z` or `vX.Y.Z-rc.N` tag to publish these packages and Docker images. The workflow never reads relay configuration or signing keys from repository variables or secrets. The iOS IPA must be signed before installation; Android packages use an ephemeral debug signature and cannot update an installation signed with another key. The macOS package is ad-hoc signed and not notarized.
 
 ## Desktop client
 

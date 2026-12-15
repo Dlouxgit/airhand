@@ -6,7 +6,7 @@
 
 ## GitHub Actions 构建
 
-在本 fork 的默认分支打开 **Actions → Release → Run workflow**。手动运行会构建各平台安装包并存为 Actions 附件，不发布 Release 或 Docker 镜像。推送 `vX.Y.Z` 或 `vX.Y.Z-rc.N` 标签才会发布所有安装包及 Docker 镜像。工作流不读取仓库变量或 Secrets 中的中继配置与签名密钥。iOS IPA 安装前需要自行签名；Android 包使用一次性的调试签名，无法覆盖其他密钥签名的安装；macOS 包仅做临时签名，没有 Apple 公证。
+在本 fork 的默认分支打开 **Actions → Release → Run workflow**。手动运行会构建 Windows、Apple 芯片 Mac、iOS、Android 客户端和中继服务包并存为 Actions 附件，不发布 Release 或 Docker 镜像。推送 `vX.Y.Z` 或 `vX.Y.Z-rc.N` 标签才会发布这些安装包及 Docker 镜像。工作流不读取仓库变量或 Secrets 中的中继配置与签名密钥。iOS IPA 安装前需要自行签名；Android 包使用一次性的调试签名，无法覆盖其他密钥签名的安装；macOS 包仅做临时签名，没有 Apple 公证。
 
 ## 桌面客户端
 
