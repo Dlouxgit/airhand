@@ -104,25 +104,26 @@ docker compose logs airhand | grep fingerprint   # 记下证书的 SHA-256 指�
 ### 2. 构建客户端
 
 把服务器地址和第 1 步记下的指纹编译进程序。
+如需不含私人中继配置的通用安装包，可使用 [GitHub Actions 构建](docs/building.zh-CN.md#github-actions-构建)，安装后再设置中继。
 
 Windows（PowerShell）：
 
 ```powershell
 cd client
-npm install
+pnpm install
 $env:AIRHAND_SERVER    = "relay.example.com:4433"
 $env:AIRHAND_SERVER_FP = "<第 1 步的指纹>"
-npm run tauri build
+pnpm run tauri build
 ```
 
 macOS / Linux：
 
 ```bash
 cd client
-npm install
+pnpm install
 export AIRHAND_SERVER=relay.example.com:4433
 export AIRHAND_SERVER_FP=<第 1 步的指纹>
-npm run tauri build
+pnpm run tauri build
 ```
 
 生成的文件在 `client/src-tauri/target/release/bundle/` 下：

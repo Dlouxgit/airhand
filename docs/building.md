@@ -2,7 +2,11 @@
 
 [← Back to README](../README.md) · [简体中文](building.zh-CN.md)
 
-The clients have the **relay server's address and certificate fingerprint** compiled in as defaults, so [deploy the relay server](deploy.md#relay-server) first and note its certificate fingerprint.
+The release workflow builds generic clients without a private relay address or certificate fingerprint. Configure the relay after installation. Local builds can still supply these values as defaults.
+
+## GitHub Actions builds
+
+In this fork, open **Actions → Release → Run workflow** on the default branch. A manual run builds the platform packages and stores them as Actions artifacts without publishing a Release or Docker images. Push a `vX.Y.Z` or `vX.Y.Z-rc.N` tag to publish all packages and Docker images. The workflow never reads relay configuration or signing keys from repository variables or secrets. The iOS IPA must be signed before installation; Android packages use an ephemeral debug signature and cannot update an installation signed with another key. The macOS packages are ad-hoc signed and not notarized.
 
 ## Desktop client
 
@@ -35,13 +39,13 @@ Set them at build time with the `AIRHAND_SERVER` and `AIRHAND_SERVER_FP` environ
 - These are only defaults: once installed, `server` and `server_fp` in `config.toml` override them (also editable in the console by clicking the server status, see [Configuration file](usage.md#configuration-file)). An invalid `server_fp` there refuses every connection rather than turning verification off
 
 > [!NOTE]
-> When `AIRHAND_SERVER_FP` is empty the client remembers the server's certificate on its first connection (`[server_trust]` in `config.toml`) and refuses a different one later (trust on first use; the console's server panel shows "Trust on first use"). Only that first connection is unprotected against a man in the middle, so pin the fingerprint for releases. If the server's certificate changes on purpose, enter the new fingerprint in the console's server panel, or delete `[server_trust]` from `config.toml`.
+> When `AIRHAND_SERVER_FP` is empty the client remembers the server's certificate on its first connection (`[server_trust]` in `config.toml`) and refuses a different one later (trust on first use; the console's server panel shows "Trust on first use"). Only that first connection is unprotected against a man in the middle, so verify and enter the fingerprint on each device before connecting to a private relay. If the server's certificate changes on purpose, enter the new fingerprint in the console's server panel, or delete `[server_trust]` from `config.toml`.
 
 ### Updates
 
 Which GitHub repository's Releases a client checks for [updates](usage.md#updates) is set at build time with the `AIRHAND_UPDATE_REPO` environment variable (`owner/repo`), the same for desktop, Android and iOS. The release workflow (`.github/workflows/release.yml`) sets it to the repository itself, so released clients update from [sqlpxc/airhand](https://github.com/sqlpxc/airhand/releases) (a fork's own releases when run in a fork).
 
-Without it the client doesn't check for updates and has no update options: released packages have the publisher's relay server compiled in, so a client you built for your own server would end up connected to someone else's server after updating from the official releases. To publish updates for your own builds, run the release workflow in your fork (push a tag); clients look for `Airhand_<version>_<platform>` files (see the top of release.yml). A malformed value fails desktop and Android builds (iOS treats it as unset). Android updates must always be signed with the same key, or the system refuses to install them.
+Without it the client doesn't check for updates and has no update options. To publish updates for your own builds, run the release workflow in your fork (push a tag); clients look for `Airhand_<version>_<platform>` files (see the top of release.yml). A malformed value fails desktop and Android builds (iOS treats it as unset). Android updates must always be signed with the same key, or the system refuses to install them. This workflow deliberately does not use a persistent signing key.
 
 ### Build
 
@@ -49,20 +53,20 @@ Windows (PowerShell):
 
 ```powershell
 cd client
-npm install
+pnpm install
 $env:AIRHAND_SERVER    = "relay.example.com:4433"
 $env:AIRHAND_SERVER_FP = "<server certificate fingerprint>"
-npm run tauri build
+pnpm run tauri build
 ```
 
 macOS / Linux:
 
 ```bash
 cd client
-npm install
+pnpm install
 export AIRHAND_SERVER=relay.example.com:4433
 export AIRHAND_SERVER_FP=<server certificate fingerprint>
-npm run tauri build
+pnpm run tauri build
 ```
 
 The output is under `client/src-tauri/target/release/`:
@@ -78,13 +82,13 @@ The output is under `client/src-tauri/target/release/`:
 - The installer installs for all users and registers the system service, or installs just for the current user (see [Windows installation](usage.md#windows-installation)); its extra steps are in `client/src-tauri/windows/hooks.nsh`
 - The virtual display driver (MttVDD, see [Virtual display](usage.md#virtual-display)) is in `client/src-tauri/windows/vdd/` and is packaged into `vdd\` in the install directory (`resources` in `tauri.windows.conf.json`). The files are taken unchanged from its release and carry its signature, so don't edit them; the `README.md` there explains how to update them
 - The gamepad driver usbip-win2 (see [Gamepads](usage.md#gamepads)) goes into the installer as its own installer (about 25 MB), which isn't in the repository: before bundling, `tauri build` runs `client/scripts/fetch-usbip-win2.mjs` (`beforeBundleCommand` in `tauri.windows.conf.json`), which downloads the pinned release into `client/src-tauri/windows/usbip/` and checks its SHA-256 (only once; later builds reuse it). If the download fails, CI fails, while a local build only warns and produces an installer without usbip-win2 (which then doesn't offer it). The `README.md` there explains how to update it
-- `npm run tauri build -- --no-bundle` only builds `airhand.exe`, but a release build refuses to run until installed
+- `pnpm run tauri build -- --no-bundle` only builds `airhand.exe`, but a release build refuses to run until installed
 - The C runtime is statically linked, so the VC++ redistributable isn't needed
 - Media Foundation is delay-loaded, so Windows N editions (without the Media Feature Pack) still run and use software encoding
 
 ### macOS notes
 
-- For just the .app use `npm run tauri build -- --bundles app`; it is built for the machine's own architecture (arm64 on Apple silicon)
+- For just the .app use `pnpm run tauri build -- --bundles app`; it is built for the machine's own architecture (arm64 on Apple silicon)
 - The app is only ad-hoc signed, not notarized: a copy downloaded or AirDropped to another Mac won't open ("damaged" / "can't be verified"; right-click → Open doesn't help either), so run `xattr -dr com.apple.quarantine /Applications/Airhand.app` once first
 - macOS remembers granted permissions by code signature, and an ad-hoc signature changes with every build: after rebuilding, remove Airhand in System Settings → Privacy & Security and grant the permissions again. For long-term use, put your own Developer ID in `signingIdentity` in `client/src-tauri/tauri.macos.conf.json`
 - Bundles are signed with the Hardened Runtime, using the entitlements in `client/src-tauri/Entitlements.plist`. Without `com.apple.security.device.audio-input`, macOS denies the microphone silently, without asking

@@ -95,7 +95,7 @@ cargo test --lib clipfiles -- --ignored --test-threads=1
 ```bash
 # client/：只当控制端的调试构建：直接打开控制台，不启动本机的被控端（免得和下面的 headless_host 抢同一个控制码）；
 # AIRHAND_LOG 控制日志级别
-AIRHAND_DEV_CONTROLLER=1 AIRHAND_LOG=debug npm run tauri dev
+AIRHAND_DEV_CONTROLLER=1 AIRHAND_LOG=debug pnpm run tauri dev
 # client/：音画同步实测（被控端播放闪白 + 短音，用法见脚本开头）
 node scripts/measure-avsync.mjs <控制码> [配对码]
 
@@ -113,13 +113,13 @@ log stream --predicate 'subsystem == "app.airhand.awdl"' --level debug
 sudo fs_usage -w -f filesys -t 30 backgroundtaskmanagementd | grep -F 'Contents/MacOS/airhand'
 ```
 
-在 macOS 系统设置中关掉 Airhand 的“登录时打开”，切回 Airhand 的“设置 → 本机”，确认开关随之关闭，重启 Airhand 后也不会自行打开。`npm run tauri dev` 不从 App 包运行，无法验证登录项。
+在 macOS 系统设置中关掉 Airhand 的“登录时打开”，切回 Airhand 的“设置 → 本机”，确认开关随之关闭，重启 Airhand 后也不会自行打开。`pnpm run tauri dev` 不从 App 包运行，无法验证登录项。
 
 测画面流畅度或音画同步时请用 release 构建：被控端回退到 CPU 缩放时，调试构建从 4K 缩到 1080p 每帧可能要约 0.5 秒。
 
 ## 调试 Windows 服务
 
-调试构建在托盘进程里运行被控端，`npm run tauri dev` 不需要安装。要调试服务本身，可以装上安装程序，或者在管理员终端里直接注册某个构建：
+调试构建在托盘进程里运行被控端，`pnpm run tauri dev` 不需要安装。要调试服务本身，可以装上安装程序，或者在管理员终端里直接注册某个构建：
 
 ```powershell
 # client/src-tauri/
@@ -134,9 +134,9 @@ target\release\airhand.exe --uninstall     # 删除服务和开机启动项
 
 ```bash
 # 先构建界面，再在 web/ 里启动服务（默认连接 127.0.0.1:4433 的服务器，网页取自 ../client/dist），浏览器打开 http://localhost:8080
-(cd client && npm run build)
+(cd client && pnpm run build)
 cd web && cargo run
-# 修改界面时：在 client/ 里 npm run dev，浏览器打开 http://localhost:1420（/ws 会转给 8080 端口上的 airhand-web）
+# 修改界面时：在 client/ 里 pnpm run dev，浏览器打开 http://localhost:1420（/ws 会转给 8080 端口上的 airhand-web）
 ```
 
 `crates/airhand-link/src/console.rs` 开头写了控制台和控制端服务之间的 WebSocket 协议（桌面版和浏览器一样）。
@@ -157,7 +157,7 @@ rsync -a --exclude target --exclude node_modules /mnt/<盘符>/<仓库路径>/ai
 cd ~/airhand && bash client/scripts/linux-test.sh
 ```
 
-- 控制台可以在 WSLg 里运行：`AIRHAND_DEV_CONTROLLER=1 npm run tauri dev`，窗口出现在 Windows 桌面上
+- 控制台可以在 WSLg 里运行：`AIRHAND_DEV_CONTROLLER=1 pnpm run tauri dev`，窗口出现在 Windows 桌面上
 - 运行被控端：`Xvfb :99 &`，然后 `XDG_SESSION_TYPE=x11 WAYLAND_DISPLAY= DISPLAY=:99 cargo run --example headless_host`（WSLg 自己的桌面是 Wayland）
 - WSL2 默认是 NAT 网络：Windows 上的程序要通过 WSL 的 IP（`ip addr show eth0`）连 WSL 里的服务器，例如 `AIRHAND_SERVER=172.30.x.x:4433`
 

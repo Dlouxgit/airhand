@@ -104,25 +104,26 @@ The certificate and the control-code database live in `data/`. **Keep that direc
 ### 2. Build the client
 
 Compile in the server address and the fingerprint from step 1.
+For generic packages without private relay settings, use [the GitHub Actions build](docs/building.md#github-actions-builds) and configure the relay after installation.
 
 Windows (PowerShell):
 
 ```powershell
 cd client
-npm install
+pnpm install
 $env:AIRHAND_SERVER    = "relay.example.com:4433"
 $env:AIRHAND_SERVER_FP = "<fingerprint from step 1>"
-npm run tauri build
+pnpm run tauri build
 ```
 
 macOS / Linux:
 
 ```bash
 cd client
-npm install
+pnpm install
 export AIRHAND_SERVER=relay.example.com:4433
 export AIRHAND_SERVER_FP=<fingerprint from step 1>
-npm run tauri build
+pnpm run tauri build
 ```
 
 The packages are under `client/src-tauri/target/release/bundle/`:

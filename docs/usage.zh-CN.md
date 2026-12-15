@@ -107,7 +107,7 @@ Windows 上用安装程序安装，可以为所有用户安装，也可以仅为
 - 这台电脑上已经有别的程序（例如 Sunshine）装的 Virtual Display Driver 时，Airhand 不动它，也就用不了上面这些功能
 - 驱动的设置在 `%ProgramData%\Airhand\VirtualDisplay` 里，由 Airhand 维护
 
-没有安装的 `airhand.exe` 不能直接运行：发布版会提示运行安装程序。调试构建（`npm run tauri dev`）和 macOS、Linux 一样在托盘进程里运行被控端，`config.toml` 放在程序旁边（`client/src-tauri/target/debug/`）
+没有安装的 `airhand.exe` 不能直接运行：发布版会提示运行安装程序。调试构建（`pnpm run tauri dev`）和 macOS、Linux 一样在托盘进程里运行被控端，`config.toml` 放在程序旁边（`client/src-tauri/target/debug/`）
 
 ## 自动更新
 

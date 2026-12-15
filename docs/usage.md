@@ -107,7 +107,7 @@ Also, while a controller is connected Windows doesn't turn the screen off or go 
 - If another program (Sunshine, for example) already installed a Virtual Display Driver on this computer, Airhand leaves it alone, and these features are unavailable
 - The driver's settings are in `%ProgramData%\Airhand\VirtualDisplay`, maintained by Airhand
 
-A bare `airhand.exe` doesn't run without being installed: release builds ask you to run the installer. Debug builds (`npm run tauri dev`) run the host inside the tray process, like on macOS and Linux, with `config.toml` next to the program (`client/src-tauri/target/debug/`)
+A bare `airhand.exe` doesn't run without being installed: release builds ask you to run the installer. Debug builds (`pnpm run tauri dev`) run the host inside the tray process, like on macOS and Linux, with `config.toml` next to the program (`client/src-tauri/target/debug/`)
 
 ## Updates
 

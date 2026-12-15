@@ -97,7 +97,7 @@ cargo test --lib clipfiles -- --ignored --test-threads=1
 ```bash
 # client/: controller-only debug build: opens the console right away and doesn't start this computer's host
 # (so it doesn't fight the headless_host below over the same control code); AIRHAND_LOG sets the log level
-AIRHAND_DEV_CONTROLLER=1 AIRHAND_LOG=debug npm run tauri dev
+AIRHAND_DEV_CONTROLLER=1 AIRHAND_LOG=debug pnpm run tauri dev
 # client/: A/V sync measurement (the host plays a white flash + short beep; usage at the top of the script)
 node scripts/measure-avsync.mjs <control-code> [pairing-code]
 
@@ -115,13 +115,13 @@ log stream --predicate 'subsystem == "app.airhand.awdl"' --level debug
 sudo fs_usage -w -f filesys -t 30 backgroundtaskmanagementd | grep -F 'Contents/MacOS/airhand'
 ```
 
-Turn off Airhand under Open at Login in macOS System Settings. Switch back to Settings → This device in Airhand and check that the switch turns off and stays off after restarting Airhand. `npm run tauri dev` doesn't run from an app bundle, so it can't exercise login items.
+Turn off Airhand under Open at Login in macOS System Settings. Switch back to Settings → This device in Airhand and check that the switch turns off and stays off after restarting Airhand. `pnpm run tauri dev` doesn't run from an app bundle, so it can't exercise login items.
 
 Use release builds when judging smoothness or A/V sync: if the host falls back to CPU scaling, a debug build can take about 0.5 s per frame to shrink 4K to 1080p.
 
 ## Debugging the Windows service
 
-Debug builds run the host inside the tray process, so `npm run tauri dev` needs no installation. To work on the service itself, install the installer, or register a build directly from an administrator terminal:
+Debug builds run the host inside the tray process, so `pnpm run tauri dev` needs no installation. To work on the service itself, install the installer, or register a build directly from an administrator terminal:
 
 ```powershell
 # client/src-tauri/
@@ -136,9 +136,9 @@ The service and the host log with `OutputDebugString`: run Sysinternals DebugVie
 
 ```bash
 # build the UI, then start the service in web/ (connects to a server on 127.0.0.1:4433, serves ../client/dist); open http://localhost:8080
-(cd client && npm run build)
+(cd client && pnpm run build)
 cd web && cargo run
-# while working on the UI: npm run dev in client/ and open http://localhost:1420 (/ws is proxied to airhand-web on port 8080)
+# while working on the UI: pnpm run dev in client/ and open http://localhost:1420 (/ws is proxied to airhand-web on port 8080)
 ```
 
 The WebSocket protocol between the console and the controller service (the same for the desktop console and the browser) is described at the top of `crates/airhand-link/src/console.rs`.
@@ -159,7 +159,7 @@ rsync -a --exclude target --exclude node_modules /mnt/<drive>/<path-to>/airhand/
 cd ~/airhand && bash client/scripts/linux-test.sh
 ```
 
-- The console works in WSLg: `AIRHAND_DEV_CONTROLLER=1 npm run tauri dev` opens it on the Windows desktop
+- The console works in WSLg: `AIRHAND_DEV_CONTROLLER=1 pnpm run tauri dev` opens it on the Windows desktop
 - To run a host: `Xvfb :99 &`, then `XDG_SESSION_TYPE=x11 WAYLAND_DISPLAY= DISPLAY=:99 cargo run --example headless_host` (WSLg's own desktop is Wayland)
 - WSL2 uses NAT networking by default: Windows programs reach a server inside WSL through WSL's IP (`ip addr show eth0`), e.g. `AIRHAND_SERVER=172.30.x.x:4433`
 
