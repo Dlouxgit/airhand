@@ -43,6 +43,9 @@ use tracing::{error, info, warn};
 
 use crate::i18n::Lang;
 
+#[cfg(target_os = "linux")]
+pub mod wayland;
+
 /// 编译进程序的中转服务器地址 `host:port`（UDP），`config.toml` 里没有设置时使用。
 pub const DEFAULT_SERVER: &str = match option_env!("AIRHAND_SERVER") {
     Some(v) => v,
@@ -136,6 +139,28 @@ impl HwEncoderPref {
     }
 }
 
+/// 防窥策略。保留旧版的权限开关：即使同时写了自动开启，禁止也优先。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PrivacyPolicy {
+    Disabled,
+    #[default]
+    Manual,
+    Automatic,
+}
+
+impl PrivacyPolicy {
+    fn from_doc(doc: &DocumentMut) -> Self {
+        if doc.get("privacy_mode").and_then(Item::as_bool) == Some(false) {
+            Self::Disabled
+        } else if doc.get("privacy_on_start").and_then(Item::as_bool) == Some(true) {
+            Self::Automatic
+        } else {
+            Self::Manual
+        }
+    }
+}
+
 /// 进程启动时读到的配置。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
@@ -145,18 +170,31 @@ pub struct Settings {
     pub server_fp: String,
     /// 开机自动启动（`autostart`，Windows 安装版）。macOS 上以系统设置为准，这一项只是记录（见 [`autostart_default_pending`]）
     pub autostart: bool,
-    /// 界面语言（`language`）：托盘菜单、控制台里选过的。`None`：没选过，跟随系统语言
+    /// 界面语言（`language`）：主窗口的设置里选过的。`None`：没选过，跟随系统语言
     pub language: Option<Lang>,
-    /// 允许控制端打开防窥模式（`privacy_mode`，Windows 装了虚拟显示器驱动时、macOS 有"辅助功能"权限时有用，
-    /// 见 `host::virtual_display`）。
-    /// 模板里没有它：要禁止时手动写上 `privacy_mode = false`
-    pub privacy_mode: bool,
-    /// 远程控制结束后锁屏（`lock_on_end`，被控端，见 `host::ending`）。模板里没有它：在托盘菜单里切换时写入
+    /// 主窗口的外观（`theme`）：跟随系统（默认）/ 浅色 / 深色。模板里没有它：在主窗口的设置里切换时写入（[`save_theme`]）
+    pub theme: crate::theme::Theme,
+    /// 控制端在远程画面上自行绘制光标，默认用系统指针。
+    pub software_cursor: bool,
+    /// 防窥权限和连接时的默认行为，运行中以 `host::virtual_display` 为准。
+    pub privacy_policy: PrivacyPolicy,
+    /// Windows：用屏保遮住原桌面，不切换到虚拟显示器。和是否允许防窥是两件事。
+    #[cfg(windows)]
+    pub privacy_saver: bool,
+    /// 仅隐私屏保：允许 USB HID 就绪时放开本机键鼠。必须在被控端明确选择。
+    #[cfg(windows)]
+    pub privacy_saver_usb: bool,
+    /// Windows 虚拟显示器的渲染显卡（DXGI 名称）。之后在设置 → 本机里改了以 `host::virtual_display::gpu` 为准
+    #[cfg(windows)]
+    pub virtual_display_gpu: Option<String>,
+    /// 远程控制结束后锁屏（`lock_on_end`，被控端，见 `host::ending`）。模板里没有它：在设置 → 本机里切换时写入
     /// （[`save_lock_on_end`]，马上生效，不用重新启动）
     pub lock_on_end: bool,
     /// 允许远程终端（`remote_terminal`，被控端，见 `host::terminal`）。模板里没有它：在托盘菜单里切换时写入
     /// （[`save_remote_terminal`]，马上生效）
     pub remote_terminal: bool,
+    /// 本机仅允许观看。优先于远程终端等单项授权。
+    pub host_view_only: bool,
     /// 远程终端里跑什么 shell（`terminal_shell`，模板里没有它）：Windows 是一整条命令行（例如
     /// `"C:\Program Files\Git\bin\bash.exe" --login -i`），macOS / Linux 是 shell 的路径。没写：用登录的用户平时用的
     pub terminal_shell: Option<String>,
@@ -172,6 +210,8 @@ pub struct Settings {
     pub update_channel: crate::update::Channel,
     /// 自动检查更新（`check_updates`）。同上
     pub check_updates: bool,
+    #[cfg(target_os = "linux")]
+    pub wayland_mode: wayland::Mode,
     /// Linux 硬件编码后端偏好（`hw_encoder`，模板里没有它：默认 `"auto"`）
     #[cfg(target_os = "linux")]
     pub hw_encoder: HwEncoderPref,
@@ -189,14 +229,25 @@ impl Default for Settings {
             server_fp: DEFAULT_SERVER_FP.to_string(),
             autostart: true,
             language: None,
-            privacy_mode: true,
-            lock_on_end: true,
+            theme: crate::theme::Theme::System,
+            software_cursor: false,
+            privacy_policy: PrivacyPolicy::Manual,
+            #[cfg(windows)]
+            privacy_saver: crate::host::virtual_display::saver::supported(),
+            #[cfg(windows)]
+            privacy_saver_usb: false,
+            #[cfg(windows)]
+            virtual_display_gpu: None,
+            lock_on_end: false,
             remote_terminal: true,
+            host_view_only: false,
             terminal_shell: None,
             prevent_sleep: false,
             pause_awdl: false,
             update_channel: crate::update::Channel::Stable,
             check_updates: true,
+            #[cfg(target_os = "linux")]
+            wayland_mode: wayland::Mode::default(),
             #[cfg(target_os = "linux")]
             hw_encoder: HwEncoderPref::Auto,
             #[cfg(target_os = "linux")]
@@ -255,7 +306,7 @@ pub fn path() -> Option<PathBuf> {
 
 #[cfg(test)]
 thread_local! {
-    static TEST_PATH: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+    pub(crate) static TEST_PATH: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
 }
 /// 测试结束时让 [`keep_file`] 的线程退出
 #[cfg(test)]
@@ -308,14 +359,29 @@ fn parse(text: &str) -> Result<Settings> {
     if let Some(v) = doc.get("autostart").and_then(|v| v.as_bool()) {
         s.autostart = v;
     }
-    if let Some(v) = doc.get("privacy_mode").and_then(|v| v.as_bool()) {
-        s.privacy_mode = v;
+    s.privacy_policy = PrivacyPolicy::from_doc(&doc);
+    #[cfg(windows)]
+    if let Some(v) = doc.get("privacy_saver").and_then(Item::as_bool) {
+        s.privacy_saver = v;
+    }
+    #[cfg(windows)]
+    if let Some(v) = doc.get("privacy_saver_usb").and_then(Item::as_bool) {
+        s.privacy_saver_usb = v;
+    }
+    #[cfg(windows)]
+    if let Some(v) = doc.get("virtual_display_gpu").and_then(Item::as_str)
+        && !v.trim().is_empty()
+    {
+        s.virtual_display_gpu = Some(v.trim().to_string());
     }
     if let Some(v) = doc.get("lock_on_end").and_then(|v| v.as_bool()) {
         s.lock_on_end = v;
     }
     if let Some(v) = doc.get("remote_terminal").and_then(|v| v.as_bool()) {
         s.remote_terminal = v;
+    }
+    if let Some(v) = doc.get("host_view_only").and_then(Item::as_bool) {
+        s.host_view_only = v;
     }
     if let Some(v) = doc.get("terminal_shell").and_then(|v| v.as_str())
         && !v.trim().is_empty()
@@ -343,8 +409,18 @@ fn parse(text: &str) -> Result<Settings> {
             warn!("config.toml: unknown language {v:?}, following the system language");
         }
     }
+    if let Some(v) = doc.get("theme").and_then(|v| v.as_str()) {
+        match crate::theme::Theme::from_code(v) {
+            Some(t) => s.theme = t,
+            None => warn!("config.toml: unknown theme {v:?}, following the system"),
+        }
+    }
+    if let Some(on) = doc.get("software_cursor").and_then(Item::as_bool) {
+        s.software_cursor = on;
+    }
     #[cfg(target_os = "linux")]
     {
+        s.wayland_mode = wayland::Mode::read(&doc);
         if let Some(v) = doc.get("hw_encoder").and_then(|v| v.as_str()) {
             match HwEncoderPref::parse(v) {
                 Some(p) => s.hw_encoder = p,
@@ -553,16 +629,16 @@ fn put_server(doc: &mut DocumentMut, c: &ServerChoice) {
 /// `server` 前面的说明（控制台里改的时候加上；模板里只有注释掉的示例）
 fn server_note() -> String {
     tr!(
-        "# 中转服务器地址 host:port（UDP），在控制台里修改时记下（点标签栏右侧的服务器状态）。删掉这一项就用编译进程序的地址\n",
-        "# Relay server address host:port (UDP), saved when you change it in the console (click the server status on the right of the tab bar). Delete this line to use the address built into the program\n"
+        "# 中转服务器地址 host:port（UDP），在主窗口的设置 → 服务器里修改时记下。删掉这一项就用编译进程序的地址\n",
+        "# Relay server address host:port (UDP), saved when you change it in the main window's Settings → Server. Delete this line to use the address built into the program\n"
     )
 }
 
 /// `server_fp` 前面的说明
 fn server_fp_note() -> String {
     tr!(
-        "# 中转服务器证书的 SHA-256 指纹，在控制台里修改时记下。\"\" 表示不固定：第一次连接时记住服务器的证书。删掉这一项就用编译进程序的指纹\n",
-        "# SHA-256 fingerprint of the relay server certificate, saved when you change it in the console. \"\" means no fixed fingerprint: the server's certificate is remembered on the first connection. Delete this line to use the built-in fingerprint\n"
+        "# 中转服务器证书的 SHA-256 指纹，在主窗口的设置 → 服务器里修改时记下。\"\" 表示不固定：第一次连接时记住服务器的证书。删掉这一项就用编译进程序的指纹\n",
+        "# SHA-256 fingerprint of the relay server certificate, saved when you change it in the main window's Settings → Server. \"\" means no fixed fingerprint: the server's certificate is remembered on the first connection. Delete this line to use the built-in fingerprint\n"
     )
 }
 
@@ -657,12 +733,12 @@ fn template() -> String {
 #[cfg(windows)]
 fn template_windows(server: &str, fp: &str) -> String {
     tr!(
-        r#"# Airhand 配置文件。修改后要重新启动 Airhand 才生效（托盘菜单"退出"，然后再打开 Airhand）。
-# 这个文件由 Airhand 维护（保存控制码、开机自动启动、界面语言、控制台的"我的设备"），手动修改的内容和注释都会保留。
+        r#"# Airhand 配置文件。修改后要重新启动 Airhand 才生效（托盘菜单"退出 Airhand"，然后再打开 Airhand）。
+# 这个文件由 Airhand 维护（保存控制码、开机自动启动、界面语言、主窗口的"我的设备"），手动修改的内容和注释都会保留。
 # 不小心删掉了也没关系：Airhand 会按默认配置重新生成，控制码和我的设备不会丢。
 
 # 中转服务器地址 host:port（UDP）。不设置时使用编译进程序的地址：{server}
-# 服务器地址和下面的证书指纹也可以在控制台里修改（点标签栏右侧的服务器状态），马上生效
+# 服务器地址和下面的证书指纹也可以在主窗口的设置 → 服务器里修改，马上生效
 # server = "relay.example.com:4433"
 
 # 中转服务器证书的 SHA-256 指纹（服务器日志里打印的 64 位十六进制，可以用 : 或空格分隔）。
@@ -670,20 +746,20 @@ fn template_windows(server: &str, fp: &str) -> String {
 # server_fp = ""
 
 # 开机自动启动。为所有用户安装时：开机后被控端服务自动运行（登录之前也能被控制），登录后显示托盘图标；
-# 仅为当前用户安装时：这个用户登录后自动打开 Airhand。托盘菜单里也可以切换
+# 仅为当前用户安装时：这个用户登录后自动在托盘里打开 Airhand。主窗口的设置 → 本机里也可以切换
 autostart = true
 
 # 控制码：第一次连上服务器时由服务器分配，之后一直使用同一个（重启、掉线、升级都不变）。
-# 托盘菜单"更换控制码"会换一个新的；删掉 code 和 secret 则下次启动时重新分配。
+# 主窗口主页上的"更换控制码"会换一个新的；删掉 code 和 secret 则下次启动时重新分配。
 # secret 是取回这个控制码的凭据，用 Windows DPAPI 加密过，只有这台电脑上的 Airhand 能解开
 [code]
 "#,
-        r#"# Airhand configuration. Restart Airhand after editing it (tray menu "Quit", then open Airhand again).
-# Airhand maintains this file (it saves the control code, the autostart setting, the UI language and the console's "My devices"); your edits and comments are kept.
+        r#"# Airhand configuration. Restart Airhand after editing it (tray menu "Quit Airhand", then open Airhand again).
+# Airhand maintains this file (it saves the control code, the autostart setting, the UI language and the main window's "My devices"); your edits and comments are kept.
 # If it gets deleted by accident, Airhand recreates it with the default settings, keeping the control code and your devices.
 
 # Relay server address host:port (UDP). Without it the address built into the program is used: {server}
-# The address and the certificate fingerprint below can also be changed in the console (click the server status on the right of the tab bar), taking effect right away
+# The address and the certificate fingerprint below can also be changed in the main window's Settings → Server, taking effect right away
 # server = "relay.example.com:4433"
 
 # SHA-256 fingerprint of the relay server certificate (the 64 hex digits printed in the server log, `:` and spaces are allowed).
@@ -691,11 +767,11 @@ autostart = true
 # server_fp = ""
 
 # Start with Windows. Installed for all users: the host service runs after boot (the computer can be controlled before anyone signs in),
-# and the tray icon shows up after signing in. Installed just for one user: Airhand opens when that user signs in. Can also be changed in the tray menu
+# and the tray icon shows up after signing in. Installed just for one user: Airhand starts in the tray when that user signs in. Can also be changed in the main window's Settings → This device
 autostart = true
 
 # Control code: assigned by the server the first time, then always the same (across restarts, disconnects and upgrades).
-# "Change control code" in the tray menu gets a new one; delete code and secret to get a new one at the next start.
+# "Change control code" on the main window's home page gets a new one; delete code and secret to get a new one at the next start.
 # secret proves to the server that this computer owns the code. It's encrypted with Windows DPAPI, only Airhand on this computer can read it
 [code]
 "#
@@ -707,20 +783,20 @@ autostart = true
 fn template_user(server: &str, fp: &str) -> String {
     let quit = if cfg!(target_os = "macos") {
         tr!(
-            "菜单栏图标的菜单里选\"退出\"",
-            "\"Quit\" in the menu bar icon's menu"
+            "菜单栏图标的菜单里选\"退出 Airhand\"",
+            "\"Quit Airhand\" in the menu bar icon's menu"
         )
     } else {
-        tr!("托盘菜单\"退出\"", "tray menu \"Quit\"")
+        tr!("托盘菜单\"退出 Airhand\"", "tray menu \"Quit Airhand\"")
     };
     tr!(
         r#"# Airhand 配置文件。修改后要重新启动 Airhand 才生效（{quit}，然后再打开 Airhand）。
-# 这个文件由 Airhand 维护（保存控制码、界面语言和控制台的"我的设备"），手动修改的内容和注释都会保留。
+# 这个文件由 Airhand 维护（保存控制码、界面语言和主窗口的"我的设备"），手动修改的内容和注释都会保留。
 # 不小心删掉了也没关系：Airhand 会按默认配置重新生成，控制码和我的设备不会丢。
 # 里面的控制码能用来控制电脑，所以只有你的账户能读写这个文件（权限 600），不要发给别人。
 
 # 中转服务器地址 host:port（UDP）。不设置时使用编译进程序的地址：{server}
-# 服务器地址和下面的证书指纹也可以在控制台里修改（点标签栏右侧的服务器状态），马上生效
+# 服务器地址和下面的证书指纹也可以在主窗口的设置 → 服务器里修改，马上生效
 # server = "relay.example.com:4433"
 
 # 中转服务器证书的 SHA-256 指纹（服务器日志里打印的 64 位十六进制，可以用 : 或空格分隔）。
@@ -728,17 +804,17 @@ fn template_user(server: &str, fp: &str) -> String {
 # server_fp = ""
 
 # 本机的控制码：第一次连上服务器时由服务器分配，之后一直使用同一个（重启、掉线、升级都不变）。
-# 菜单里"更换控制码"会换一个新的；删掉 code 和 secret 则下次启动时重新分配。
+# 主窗口主页上的"更换控制码"会换一个新的；删掉 code 和 secret 则下次启动时重新分配。
 # secret 是取回这个控制码的凭据
 [code]
 "#,
         r#"# Airhand configuration. Restart Airhand after editing it ({quit}, then open Airhand again).
-# Airhand maintains this file (it saves the control code, the UI language and the console's "My devices"); your edits and comments are kept.
+# Airhand maintains this file (it saves the control code, the UI language and the main window's "My devices"); your edits and comments are kept.
 # If it gets deleted by accident, Airhand recreates it with the default settings, keeping the control code and your devices.
 # The control codes in it can be used to control computers, so only your account can read and write it (mode 600). Don't share it.
 
 # Relay server address host:port (UDP). Without it the address built into the program is used: {server}
-# The address and the certificate fingerprint below can also be changed in the console (click the server status on the right of the tab bar), taking effect right away
+# The address and the certificate fingerprint below can also be changed in the main window's Settings → Server, taking effect right away
 # server = "relay.example.com:4433"
 
 # SHA-256 fingerprint of the relay server certificate (the 64 hex digits printed in the server log, `:` and spaces are allowed).
@@ -746,7 +822,7 @@ fn template_user(server: &str, fp: &str) -> String {
 # server_fp = ""
 
 # This computer's control code: assigned by the server the first time, then always the same (across restarts, disconnects and upgrades).
-# "Change control code" in the menu gets a new one; delete code and secret to get a new one at the next start.
+# "Change control code" on the main window's home page gets a new one; delete code and secret to get a new one at the next start.
 # secret proves to the server that this computer owns the code
 [code]
 "#
@@ -766,8 +842,8 @@ fn devices_comment() -> String {
         "code is the remote computer's control code: anyone who has it can control that computer."
     );
     tr!(
-        "# 我的设备：控制台连接过的电脑，连上时自动保存（\"新建连接\"页里的\"我的设备\"，最多 50 台）。\n# {how}\n",
-        "# My devices: computers the console has connected to, saved automatically (\"My devices\" on the New connection page, up to 50).\n# {how}\n"
+        "# 我的设备：主窗口连接过的电脑，连上时自动保存（主页上的\"我的设备\"，最多 50 台）。\n# {how}\n",
+        "# My devices: computers the main window has connected to, saved automatically (\"My devices\" on the home page, up to 50).\n# {how}\n"
     )
 }
 
@@ -779,8 +855,8 @@ fn last() -> MutexGuard<'static, Option<String>> {
     LAST.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// 按模板（默认配置）生成配置文件的内容。`before` 是文件被删掉之前的内容：只能手动改的设置（`privacy_mode`）回到默认，
-/// 界面里改的设置和状态接着用——服务器地址和指纹、开机自动启动（Windows）、选过的界面语言、结束远程后锁屏、不自动睡眠、
+/// 按模板（默认配置）生成配置文件的内容。`before` 是文件被删掉之前的内容：
+/// 界面里改的设置和状态接着用——服务器地址和指纹、开机自动启动（Windows）、选过的界面语言、防窥策略、结束远程后锁屏、不自动睡眠、
 /// 远程控制时暂停隔空投送、本机的控制码、我的设备。只搬值，模板里的说明和顺序不动
 fn regenerate(before: Option<&str>) -> Result<DocumentMut> {
     let mut doc: DocumentMut = template().parse()?;
@@ -812,11 +888,39 @@ fn regenerate(before: Option<&str>) -> Result<DocumentMut> {
     {
         put_language(&mut doc, lang);
     }
+    if let Some(t) = old
+        .get("theme")
+        .and_then(Item::as_str)
+        .and_then(crate::theme::Theme::from_code)
+    {
+        put_theme(&mut doc, t);
+    }
+    if let Some(on) = old.get("software_cursor").and_then(Item::as_bool) {
+        put_software_cursor(&mut doc, on);
+    }
     if let Some(on) = old.get("lock_on_end").and_then(Item::as_bool) {
         put_lock_on_end(&mut doc, on);
     }
     if let Some(on) = old.get("remote_terminal").and_then(Item::as_bool) {
         put_remote_terminal(&mut doc, on);
+    }
+    if let Some(on) = old.get("host_view_only").and_then(Item::as_bool) {
+        put_host_view_only(&mut doc, on);
+    }
+    if old.contains_key("privacy_mode") || old.contains_key("privacy_on_start") {
+        put_privacy_policy(&mut doc, PrivacyPolicy::from_doc(&old));
+    }
+    #[cfg(windows)]
+    if let Some(on) = old.get("privacy_saver").and_then(Item::as_bool) {
+        put_privacy_saver(&mut doc, on);
+    }
+    #[cfg(windows)]
+    if let Some(on) = old.get("privacy_saver_usb").and_then(Item::as_bool) {
+        put_privacy_saver_usb(&mut doc, on);
+    }
+    #[cfg(windows)]
+    if let Some(gpu) = old.get("virtual_display_gpu").and_then(Item::as_str) {
+        put_virtual_display_gpu(&mut doc, gpu.trim());
     }
     if let Some(on) = old.get("prevent_sleep").and_then(Item::as_bool) {
         put_prevent_sleep(&mut doc, on);
@@ -836,6 +940,9 @@ fn regenerate(before: Option<&str>) -> Result<DocumentMut> {
     }
     #[cfg(target_os = "linux")]
     {
+        if old.contains_key("wayland_mode") {
+            wayland::Mode::read(&old).write(&mut doc);
+        }
         if let Some(v) = old
             .get("hw_encoder")
             .and_then(Item::as_str)
@@ -1102,7 +1209,129 @@ fn put_language(doc: &mut DocumentMut, lang: Lang) {
     );
 }
 
-/// 保存"结束远程后锁屏"（托盘菜单里切换的）
+/// 保存主窗口的外观（设置里切换的）
+pub fn save_theme(theme: crate::theme::Theme) -> Result<()> {
+    edit(|doc| {
+        put_theme(doc, theme);
+        Ok(())
+    })
+}
+
+/// 写入 `theme`（模板里没有：默认跟随系统。加上时带一段说明）
+fn put_theme(doc: &mut DocumentMut, theme: crate::theme::Theme) {
+    put_setting(doc, "theme", toml_edit::value(theme.code()), theme_note);
+}
+
+/// `theme` 前面的说明
+fn theme_note() -> String {
+    tr!(
+        "# 主窗口的外观：\"system\"（跟随系统，默认）、\"light\"（浅色）或 \"dark\"（深色），在主窗口的设置里切换时记下\n",
+        "# The main window's appearance: \"system\" (follow the system, the default), \"light\" or \"dark\", saved when you switch it in the main window's settings\n"
+    )
+}
+
+pub fn save_software_cursor(on: bool) -> Result<()> {
+    edit(|doc| {
+        put_software_cursor(doc, on);
+        Ok(())
+    })
+}
+
+fn put_software_cursor(doc: &mut DocumentMut, on: bool) {
+    put_setting(doc, "software_cursor", toml_edit::value(on), || {
+        tr!(
+            "# 控制端用软件光标代替系统指针（鼠标菜单，默认关闭）\n",
+            "# Draw a software cursor instead of the system pointer on the controller (Mouse menu, off by default)\n"
+        )
+    });
+}
+
+/// 虚拟显示器选卡：空字符串是自动选择，`default` 交给驱动，其他值是 DXGI 显卡名称。
+#[cfg(windows)]
+pub fn save_virtual_display_gpu(gpu: &str) -> Result<()> {
+    edit(|doc| {
+        put_virtual_display_gpu(doc, gpu);
+        Ok(())
+    })
+}
+
+#[cfg(windows)]
+fn put_virtual_display_gpu(doc: &mut DocumentMut, gpu: &str) {
+    if gpu.is_empty() {
+        remove_setting(doc, "virtual_display_gpu");
+    } else {
+        put_setting(doc, "virtual_display_gpu", toml_edit::value(gpu), || {
+            tr!(
+                "# 虚拟显示器的渲染显卡（设置 → 本机）：DXGI 完整名称，\"default\" 交给驱动，删掉这一项自动选择\n",
+                "# Virtual display GPU (Settings → This device): full DXGI name, \"default\" for the driver's choice. Delete this line for automatic selection\n"
+            )
+        });
+    }
+}
+
+/// 同一次写入更新权限和自动开启，改防窥方式不经过这里。
+#[cfg(any(windows, target_os = "macos"))]
+pub fn save_privacy_policy(policy: PrivacyPolicy) -> Result<()> {
+    edit(|doc| {
+        put_privacy_policy(doc, policy);
+        Ok(())
+    })
+}
+
+fn put_privacy_policy(doc: &mut DocumentMut, policy: PrivacyPolicy) {
+    let allowed = policy != PrivacyPolicy::Disabled;
+    let automatic = policy == PrivacyPolicy::Automatic;
+    put_setting(doc, "privacy_mode", toml_edit::value(allowed), || {
+        tr!(
+            "# 允许防窥模式（设置 → 本机）。false 同时禁止手动和自动开启\n",
+            "# Allow privacy mode (Settings → This device). false blocks both manual and automatic activation\n"
+        )
+    });
+    put_setting(doc, "privacy_on_start", toml_edit::value(automatic), || {
+        tr!(
+            "# 每次开始远程桌面控制时自动尝试开启防窥，默认关闭\n",
+            "# Try to start privacy mode when remote desktop control begins. Off by default\n"
+        )
+    });
+}
+
+#[cfg(windows)]
+pub fn save_privacy_saver(on: bool) -> Result<()> {
+    edit(|doc| {
+        put_privacy_saver(doc, on);
+        Ok(())
+    })
+}
+
+#[cfg(windows)]
+fn put_privacy_saver(doc: &mut DocumentMut, on: bool) {
+    put_setting(doc, "privacy_saver", toml_edit::value(on), || {
+        tr!(
+            "# Windows 防窥方式：true 隐私屏保（Windows 10 2004 起默认），false 物理屏幕隔离（虚拟显示器）\n",
+            "# Windows privacy method: true for the privacy screen (default since Windows 10 2004), false for physical display isolation\n"
+        )
+    });
+}
+
+#[cfg(windows)]
+pub fn save_privacy_saver_usb(on: bool) -> Result<()> {
+    edit(|doc| {
+        put_privacy_saver_usb(doc, on);
+        Ok(())
+    })
+}
+
+#[cfg(windows)]
+fn put_privacy_saver_usb(doc: &mut DocumentMut, on: bool) {
+    put_setting(doc, "privacy_saver_usb", toml_edit::value(on), || {
+        tr!(
+            "# 隐私屏保优先使用 USB HID 键鼠（默认关闭）。使用时本机键盘鼠标也能操作\n",
+            "# Prefer USB HID with the privacy screen (off by default). The local keyboard and mouse also work while in use\n"
+        )
+    });
+}
+
+/// 保存"结束远程后锁屏"（托盘菜单或主窗口的设置里切换的）
 pub fn save_lock_on_end(on: bool) -> Result<()> {
     edit(|doc| {
         put_lock_on_end(doc, on);
@@ -1110,7 +1339,7 @@ pub fn save_lock_on_end(on: bool) -> Result<()> {
     })
 }
 
-/// 写入 `lock_on_end`（模板里没有：默认锁屏。加上时带一段说明）
+/// 写入 `lock_on_end`（模板里没有：默认不锁屏。加上时带一段说明）
 fn put_lock_on_end(doc: &mut DocumentMut, on: bool) {
     put_setting(doc, "lock_on_end", toml_edit::value(on), lock_on_end_note);
 }
@@ -1118,12 +1347,28 @@ fn put_lock_on_end(doc: &mut DocumentMut, on: bool) {
 /// `lock_on_end` 前面的说明
 fn lock_on_end_note() -> String {
     tr!(
-        "# 远程控制结束后锁屏（控制端断开；断线的话等它重连 30 秒），防窥模式也随之退出。在托盘菜单\"结束远程后锁屏\"里切换时记下\n",
-        "# Lock the screen when the remote control ends (the controller disconnects; if it dropped, after 30 seconds for it to reconnect), which also ends privacy mode. Saved when you switch \"Lock screen when remote control ends\" in the tray menu\n"
+        "# 远程控制结束后锁屏（控制端断开；断线的话等它重连 30 秒），防窥模式也随之退出。在托盘菜单或设置 → 本机里切换时记下\n",
+        "# Lock the screen when the remote control ends (the controller disconnects; if it dropped, after 30 seconds for it to reconnect), which also ends privacy mode. Saved when you switch it in the tray menu or Settings → This device\n"
     )
 }
 
-/// 保存"允许远程终端"（托盘菜单里切换的）
+pub fn save_host_view_only(on: bool) -> Result<()> {
+    edit(|doc| {
+        put_host_view_only(doc, on);
+        Ok(())
+    })
+}
+
+fn put_host_view_only(doc: &mut DocumentMut, on: bool) {
+    put_setting(doc, "host_view_only", toml_edit::value(on), || {
+        tr!(
+            "# 仅允许观看本机：禁止远程操作、剪贴板同步、远程终端、应用和扩展屏。\n",
+            "# View only: block remote input, clipboard sync, terminals, apps and wireless displays.\n"
+        )
+    });
+}
+
+/// 保存"允许远程终端"（主窗口的设置里切换的）
 pub fn save_remote_terminal(on: bool) -> Result<()> {
     edit(|doc| {
         put_remote_terminal(doc, on);
@@ -1144,8 +1389,8 @@ fn put_remote_terminal(doc: &mut DocumentMut, on: bool) {
 /// `remote_terminal` 前面的说明
 fn remote_terminal_note() -> String {
     tr!(
-        "# 允许远程终端：配对过的控制端不看画面，以登录的用户的身份在这台电脑上开命令行终端。在托盘菜单\"允许远程终端\"里切换时记下。\n# 终端里跑什么 shell 可以用 terminal_shell 改（Windows 是一整条命令行，macOS / Linux 是 shell 的路径），重新启动后生效\n",
-        "# Allow remote terminal: paired controllers can open a command-line terminal on this computer as the signed-in user, without the screen. Saved when you switch \"Allow remote terminal\" in the tray menu.\n# Change the shell with terminal_shell (a whole command line on Windows, the shell's path on macOS / Linux); takes effect after a restart\n"
+        "# 允许远程终端：配对过的控制端不看画面，以登录的用户的身份在这台电脑上开命令行终端。在主窗口的设置 → 本机里切换时记下。\n# 终端里跑什么 shell 可以用 terminal_shell 改（Windows 是一整条命令行，macOS / Linux 是 shell 的路径），重新启动后生效\n",
+        "# Allow remote terminal: paired controllers can open a command-line terminal on this computer as the signed-in user, without the screen. Saved when you switch it in the main window's Settings → This device.\n# Change the shell with terminal_shell (a whole command line on Windows, the shell's path on macOS / Linux); takes effect after a restart\n"
     )
 }
 
@@ -1170,8 +1415,8 @@ fn put_prevent_sleep(doc: &mut DocumentMut, on: bool) {
 /// `prevent_sleep` 前面的说明
 fn prevent_sleep_note() -> String {
     tr!(
-        "# 不自动睡眠（macOS）：Airhand 作为被控端运行、接着外接电源时，电脑不因为空闲而睡眠，一直能被连接（显示器照常熄灭）。在菜单栏图标的菜单\"不自动睡眠\"里切换时记下\n",
-        "# Prevent automatic sleeping (macOS): while Airhand runs as a host on a power adapter, the computer doesn't sleep when idle, so it can always be reached (the display still turns off). Saved when you switch \"Prevent automatic sleeping\" in the menu bar icon's menu\n"
+        "# 不自动睡眠（macOS）：Airhand 作为被控端运行、接着外接电源时，电脑不因为空闲而睡眠，一直能被连接（显示器照常熄灭）。在菜单栏或设置 → 本机里切换时记下\n",
+        "# Prevent automatic sleeping (macOS): while Airhand runs as a host on a power adapter, the computer doesn't sleep when idle, so it can always be reached (the display still turns off). Saved when you switch it in the menu bar or Settings → This device\n"
     )
 }
 
@@ -1192,8 +1437,8 @@ fn put_pause_awdl(doc: &mut DocumentMut, on: bool) {
 /// `pause_awdl` 前面的说明
 fn pause_awdl_note() -> String {
     tr!(
-        "# 远程控制时暂停隔空投送（macOS）：用 Wi-Fi 联网、被远程控制或者控制别的电脑时暂停 AWDL（隔空投送、隔空播放、随航、通用控制等用的 Wi-Fi 直连），远程控制不再周期性地卡顿，结束后恢复。要装一个小组件，在菜单栏图标的菜单\"远程控制时暂停隔空投送\"里打开、关掉时记下\n",
-        "# Pause AirDrop during remote control (macOS): while on Wi-Fi and being controlled or controlling another computer, pause AWDL (the Wi-Fi peer-to-peer link of AirDrop, AirPlay, Sidecar, Universal Control and the like) so remote control doesn't stutter now and then; it resumes afterwards. Needs a small helper; saved when you switch \"Pause AirDrop during remote control\" in the menu bar icon's menu\n"
+        "# 远程控制时暂停隔空投送（macOS）：用 Wi-Fi 联网、被远程控制或者控制别的电脑时暂停 AWDL（隔空投送、隔空播放、随航、通用控制等用的 Wi-Fi 直连），远程控制不再周期性地卡顿，结束后恢复。要装一个小组件，在菜单栏或设置 → 本机里切换时记下\n",
+        "# Pause AirDrop during remote control (macOS): while on Wi-Fi and being controlled or controlling another computer, pause AWDL (the Wi-Fi peer-to-peer link of AirDrop, AirPlay, Sidecar, Universal Control and the like) so remote control doesn't stutter now and then; it resumes afterwards. Needs a small helper; saved when you switch it in the menu bar or Settings → This device\n"
     )
 }
 
@@ -1229,24 +1474,24 @@ fn put_check_updates(doc: &mut DocumentMut, on: bool) {
 /// `update_channel` 前面的说明
 fn update_channel_note() -> String {
     tr!(
-        "# 更新通道：\"stable\"（正式版，默认）或 \"prerelease\"（预发布版：也升级到正在测试的 -rc 版本，新功能来得早，可能不稳定）。在托盘菜单、控制台的设置里切换时记下。只往新版本升级：换回正式版不会降级\n",
-        "# Update channel: \"stable\" (releases, the default) or \"prerelease\" (also the -rc versions being tested: new features sooner, possibly unstable). Saved when you switch it in the tray menu or the console's settings. Updates only go forward: switching back to stable doesn't downgrade\n"
+        "# 更新通道：\"stable\"（正式版，默认）或 \"prerelease\"（预发布版：也升级到正在测试的 -rc 版本，新功能来得早，可能不稳定）。在主窗口的设置 → 更新里切换时记下。只往新版本升级：换回正式版不会降级\n",
+        "# Update channel: \"stable\" (releases, the default) or \"prerelease\" (also the -rc versions being tested: new features sooner, possibly unstable). Saved when you switch it in the main window's Settings → Updates. Updates only go forward: switching back to stable doesn't downgrade\n"
     )
 }
 
 /// `check_updates` 前面的说明
 fn check_updates_note() -> String {
     tr!(
-        "# 自动检查更新（启动后和每 6 小时问一次 GitHub）。发现新版本只提示，点了\"更新\"才下载安装。在托盘菜单、控制台的设置里切换时记下\n",
-        "# Check for updates automatically (asks GitHub after starting and every 6 hours). A new version is only announced; it's downloaded and installed when you click \"Update\". Saved when you switch it in the tray menu or the console's settings\n"
+        "# 自动检查更新（启动后和每 6 小时问一次 GitHub）。发现新版本只提示，点了\"更新\"才下载安装。在主窗口的设置 → 更新里切换时记下\n",
+        "# Check for updates automatically (asks GitHub after starting and every 6 hours). A new version is only announced; it's downloaded and installed when you click \"Update\". Saved when you switch it in the main window's Settings → Updates\n"
     )
 }
 
 /// `language` 前面的说明
 fn language_note() -> String {
     tr!(
-        "# 界面语言：\"zh\"（简体中文）或 \"en\"（English），在托盘菜单或控制台里切换时记下。删掉这一项就跟随系统语言\n",
-        "# UI language: \"zh\" (Simplified Chinese) or \"en\" (English), saved when you switch it in the tray menu or the console. Delete this line to follow the system language\n"
+        "# 界面语言：\"zh\"（简体中文）或 \"en\"（English），在主窗口的设置里切换时记下。删掉这一项就跟随系统语言\n",
+        "# UI language: \"zh\" (Simplified Chinese) or \"en\" (English), saved when you switch it in the main window's settings. Delete this line to follow the system language\n"
     )
 }
 
@@ -1517,6 +1762,8 @@ fn put_paired(doc: &mut DocumentMut, list: &[Paired]) {
             .decor_mut()
             .set_prefix(format!("\n{}", paired_comment()));
     }
+    #[cfg(target_os = "linux")]
+    wayland::keep_grants(doc, &mut arr);
     doc.remove("paired");
     if !arr.is_empty() {
         doc.insert("paired", Item::ArrayOfTables(arr));
@@ -1853,33 +2100,129 @@ mod tests {
         assert_eq!(parse(foreign).unwrap().code(), None);
     }
 
-    /// 远程控制结束后默认锁屏（模板里没有这一项）；在托盘菜单里关掉时记下，带一段说明，之后只改值；
+    #[cfg(windows)]
+    #[test]
+    fn virtual_display_gpu_is_optional() {
+        assert_eq!(parse(&template()).unwrap().virtual_display_gpu, None);
+        assert_eq!(
+            parse("virtual_display_gpu = '  '")
+                .unwrap()
+                .virtual_display_gpu,
+            None
+        );
+        let s = parse("virtual_display_gpu = '  NVIDIA GeForce RTX 4080  '").unwrap();
+        assert_eq!(
+            s.virtual_display_gpu.as_deref(),
+            Some("NVIDIA GeForce RTX 4080")
+        );
+
+        let mut doc = regenerate(None).unwrap();
+        put_virtual_display_gpu(&mut doc, "NVIDIA GeForce RTX 4080");
+        let text = doc.to_string();
+        assert_eq!(parse(&text).unwrap(), s);
+        let mut doc = regenerate(Some(&text)).unwrap();
+        assert_eq!(parse(&doc.to_string()).unwrap(), s);
+        put_virtual_display_gpu(&mut doc, "default");
+        assert_eq!(doc["virtual_display_gpu"].as_str(), Some("default"));
+        put_virtual_display_gpu(&mut doc, "");
+        assert_eq!(doc.to_string(), template());
+    }
+
+    #[test]
+    fn privacy_policy_preserves_the_old_permission_and_defaults_to_manual() {
+        use PrivacyPolicy::*;
+        let policy = |s: &str| parse(s).unwrap().privacy_policy;
+        assert_eq!(policy(&template()), Manual);
+        assert_eq!(policy("privacy_mode = true"), Manual);
+        assert_eq!(policy("privacy_mode = false"), Disabled);
+        assert_eq!(policy("privacy_on_start = true"), Automatic);
+        assert_eq!(policy("privacy_on_start = 'true'"), Manual);
+        let conflict = "privacy_mode = false\nprivacy_on_start = true\n[code]\n";
+        assert_eq!(policy(conflict), Disabled);
+        assert_eq!(
+            policy(&regenerate(Some(conflict)).unwrap().to_string()),
+            Disabled
+        );
+
+        let mut doc = regenerate(None).unwrap();
+        for p in [Automatic, Disabled, Manual] {
+            put_privacy_policy(&mut doc, p);
+            let text = doc.to_string();
+            assert_eq!(text.matches("privacy_mode = ").count(), 1);
+            assert_eq!(text.matches("privacy_on_start = ").count(), 1);
+            assert_eq!(policy(&text), p);
+            assert_eq!(policy(&regenerate(Some(&text)).unwrap().to_string()), p);
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn privacy_method_does_not_grant_permission() {
+        let defaults = parse(&template()).unwrap();
+        assert_eq!(
+            defaults.privacy_saver,
+            crate::sysinfo::windows_build() >= 19041
+        );
+        assert!(!defaults.privacy_saver_usb);
+        let invalid = parse("privacy_saver_usb = 'true'").unwrap();
+        assert!(!invalid.privacy_saver_usb);
+        let mut doc: DocumentMut = "privacy_mode = false\n[code]\n".parse().unwrap();
+        put_privacy_saver(&mut doc, true);
+        put_privacy_saver_usb(&mut doc, true);
+        let text = doc.to_string();
+        let settings = parse(&text).unwrap();
+        assert_eq!(settings.privacy_policy, PrivacyPolicy::Disabled);
+        assert!(settings.privacy_saver);
+        let again = regenerate(Some(&text)).unwrap();
+        assert!(parse(&again.to_string()).unwrap().privacy_saver);
+        put_privacy_saver(&mut doc, false);
+        let again = regenerate(Some(&doc.to_string())).unwrap();
+        let settings = parse(&again.to_string()).unwrap();
+        assert_eq!(settings.privacy_policy, PrivacyPolicy::Disabled);
+        assert!(!settings.privacy_saver);
+        assert!(settings.privacy_saver_usb);
+        put_privacy_saver_usb(&mut doc, false);
+        assert!(!parse(&doc.to_string()).unwrap().privacy_saver_usb);
+    }
+
+    /// 远程控制结束后默认不锁屏（模板里没有这一项）；在设置里打开时记下，带一段说明，之后只改值；
     /// 文件被删掉重新生成时接着用
     #[test]
     fn lock_on_end_is_saved() {
         let tpl = template();
         assert!(!tpl.contains("lock_on_end"));
-        assert!(parse(&tpl).unwrap().lock_on_end);
+        assert!(!parse(&tpl).unwrap().lock_on_end);
 
         let mut doc: DocumentMut = tpl.parse().unwrap();
-        put_lock_on_end(&mut doc, false);
+        put_lock_on_end(&mut doc, true);
         let text = doc.to_string();
         let note = lock_on_end_note();
         let note = note.lines().next().unwrap();
         let at = |s: &str| text.find(s).unwrap_or_else(|| panic!("missing {s:?}"));
-        assert!(at(note) < at("lock_on_end = false"));
-        assert!(at("lock_on_end = false") < at("[code]"));
-        assert!(!parse(&text).unwrap().lock_on_end);
-
-        put_lock_on_end(&mut doc, true);
-        let text = doc.to_string();
-        assert_eq!(text.matches(note).count(), 1);
-        assert_eq!(text.matches("lock_on_end = ").count(), 1);
+        assert!(at(note) < at("lock_on_end = true"));
+        assert!(at("lock_on_end = true") < at("[code]"));
         assert!(parse(&text).unwrap().lock_on_end);
 
         put_lock_on_end(&mut doc, false);
+        let text = doc.to_string();
+        assert_eq!(text.matches(note).count(), 1);
+        assert_eq!(text.matches("lock_on_end = ").count(), 1);
+        assert!(!parse(&text).unwrap().lock_on_end);
+
+        put_lock_on_end(&mut doc, true);
         let again = regenerate(Some(&doc.to_string())).unwrap().to_string();
-        assert!(!parse(&again).unwrap().lock_on_end);
+        assert!(parse(&again).unwrap().lock_on_end);
+    }
+
+    #[test]
+    fn host_view_only_is_opt_in_and_survives_regeneration() {
+        let mut doc: DocumentMut = template().parse().unwrap();
+        assert!(!parse(&doc.to_string()).unwrap().host_view_only);
+        put_host_view_only(&mut doc, true);
+        let again = regenerate(Some(&doc.to_string())).unwrap();
+        assert!(parse(&again.to_string()).unwrap().host_view_only);
+        put_host_view_only(&mut doc, false);
+        assert!(!parse(&doc.to_string()).unwrap().host_view_only);
     }
 
     /// 远程终端默认允许（模板里没有这一项）；在托盘里关掉时记下，带一段说明；文件被删掉重新生成时接着用。
@@ -2133,6 +2476,39 @@ mod tests {
         let again = regenerate(Some(&text)).unwrap().to_string();
         assert_eq!(parse(&again).unwrap().language, Some(Lang::Zh));
         assert_eq!(again.matches("language = ").count(), 1);
+    }
+
+    #[test]
+    fn software_cursor_is_opt_in_and_survives_regeneration() {
+        let mut doc = regenerate(None).unwrap();
+        assert!(!parse(&doc.to_string()).unwrap().software_cursor);
+        assert!(!parse("software_cursor = 1").unwrap().software_cursor);
+        put_software_cursor(&mut doc, true);
+        let mut again = regenerate(Some(&doc.to_string())).unwrap();
+        assert!(parse(&again.to_string()).unwrap().software_cursor);
+        put_software_cursor(&mut again, false);
+        assert!(!parse(&again.to_string()).unwrap().software_cursor);
+    }
+
+    /// 主窗口的外观：默认跟随系统；选过的写在设置里、再选只改值；文件被删掉重新生成时接着用；写错了就跟随系统
+    #[test]
+    fn theme_is_saved() {
+        use crate::theme::Theme;
+        assert_eq!(parse("").unwrap().theme, Theme::System);
+        assert_eq!(parse("theme = \"dark\"").unwrap().theme, Theme::Dark);
+        assert_eq!(parse("theme = \"purple\"").unwrap().theme, Theme::System);
+
+        let mut doc: DocumentMut = template().parse().unwrap();
+        put_theme(&mut doc, Theme::Light);
+        put_theme(&mut doc, Theme::Dark);
+        let text = doc.to_string();
+        assert_eq!(text.matches("theme = ").count(), 1);
+        assert_eq!(text.matches(theme_note().lines().next().unwrap()).count(), 1);
+        assert!(text.find("theme = \"dark\"").unwrap() < text.find("[code]").unwrap());
+        assert_eq!(parse(&text).unwrap().theme, Theme::Dark);
+
+        let again = regenerate(Some(&text)).unwrap().to_string();
+        assert_eq!(parse(&again).unwrap().theme, Theme::Dark);
     }
 
     /// 我的设备写在 [code] 后面，带一段说明；再次保存时整个换掉，说明只有一份；删光了就没有 [[device]]

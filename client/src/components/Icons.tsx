@@ -1,5 +1,6 @@
 // 内联线性图标（24×24，currentColor），不依赖任何图标库
 import type { SVGProps } from "react";
+import type { ToolbarEdge } from "../lib/toolbar";
 
 type P = SVGProps<SVGSVGElement> & { size?: number };
 
@@ -23,6 +24,12 @@ function base({ size = 18, ...rest }: P, children: React.ReactNode) {
 }
 
 export const IconPlus = (p: P) => base(p, <path d="M12 5v14M5 12h14" />);
+
+export const IconEye = (p: P) =>
+  base(p, <><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" /><circle cx="12" cy="12" r="3" /></>);
+
+export const IconAppWindow = (p: P) =>
+  base(p, <><rect x="3" y="4" width="18" height="16" rx="2.5" /><path d="M3 9h18M6 6.5h.5M9 6.5h.5" /></>);
 /** 终端（远程终端：不传画面，只开命令行） */
 export const IconTerminal = (p: P) =>
   base(
@@ -82,6 +89,10 @@ export const IconMonitor = (p: P) =>
       <path d="M8 20.5h8M12 16.5v4" />
     </>,
   );
+export const IconExtension = (p: P) => base(p, <>
+  <rect x="2" y="4" width="20" height="13" rx="2" />
+  <path d="M8 21h8M12 17v4M9 10.5h6M12 7.5v6" />
+</>);
 export const IconClose = (p: P) => base(p, <path d="M6 6l12 12M18 6L6 18" />);
 /** 放到单独的窗口里（弹出窗口） */
 export const IconPopOut = (p: P) =>
@@ -168,6 +179,11 @@ export const IconShieldOff = (p: P) =>
   );
 export const IconExpand = (p: P) => base(p, <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />);
 export const IconShrink = (p: P) => base(p, <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" />);
+export const IconToolbar = ({ edge, ...p }: P & { edge: ToolbarEdge }) =>
+  base(p, <>
+    <rect x="3" y="4" width="18" height="16" rx="2.5" />
+    <path strokeWidth={2.5} d={{ top: "M8 8h8", bottom: "M8 16h8", left: "M7 9v6", right: "M17 9v6" }[edge]} />
+  </>);
 export const IconPower = (p: P) => base(p, <path d="M12 3v8M6.4 6.6a8 8 0 1 0 11.2 0" />);
 export const IconRefresh = (p: P) =>
   base(p, <path d="M20 11a8 8 0 0 0-14.6-4.5M4 4v4h4M4 13a8 8 0 0 0 14.6 4.5M20 20v-4h-4" />);
@@ -238,6 +254,81 @@ export const IconSearch = (p: P) =>
     <>
       <circle cx="11" cy="11" r="6.5" />
       <path d="M16 16l4.5 4.5" />
+    </>,
+  );
+/** 主页 */
+export const IconHome = (p: P) =>
+  base(
+    p,
+    <>
+      <path d="M4 10.5L12 4l8 6.5V19a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19z" />
+      <path d="M9.5 20.5v-6h5v6" />
+    </>,
+  );
+/** 浅色 */
+export const IconSun = (p: P) =>
+  base(
+    p,
+    <>
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 2.5v2M12 19.5v2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4L6 18M18 6l1.4-1.4" />
+    </>,
+  );
+/** 深色 */
+export const IconMoon = (p: P) => base(p, <path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" />);
+/** 跟随系统（一半亮一半暗） */
+export const IconContrast = (p: P) =>
+  base(
+    p,
+    <>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor" />
+    </>,
+  );
+/** 语言 */
+export const IconGlobe = (p: P) =>
+  base(
+    p,
+    <>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M3.5 12h17M12 3.5c2.3 2.4 3.4 5.2 3.4 8.5s-1.1 6.1-3.4 8.5c-2.3-2.4-3.4-5.2-3.4-8.5S9.7 5.9 12 3.5z" />
+    </>,
+  );
+/** 安全（配对、安全码） */
+export const IconShieldCheck = (p: P) =>
+  base(
+    p,
+    <>
+      <path d="M12 3l7.5 3v5.5c0 4.6-3.2 8.3-7.5 9.5-4.3-1.2-7.5-4.9-7.5-9.5V6z" />
+      <path d="M8.8 12.2l2.2 2.2 4.2-4.4" />
+    </>,
+  );
+/** 配对码 */
+export const IconKey = (p: P) =>
+  base(
+    p,
+    <>
+      <circle cx="8" cy="15" r="4" />
+      <path d="M11 12l8.5-8.5M16 7l2.5 2.5M14 9l2 2" />
+    </>,
+  );
+/** 返回 */
+export const IconArrowLeft = (p: P) => base(p, <path d="M19 12H5M11 6l-6 6 6 6" />);
+/** 更新 */
+export const IconDownload = (p: P) => base(p, <path d="M12 4v11M7 10.5l5 5 5-5M5 19.5h14" />);
+/** 退出 */
+export const IconLogOut = (p: P) =>
+  base(p, <path d="M14 4.5h3.5A1.5 1.5 0 0 1 19 6v12a1.5 1.5 0 0 1-1.5 1.5H14M10 16.5L5.5 12 10 7.5M5.5 12H15" />);
+/** 卸载 */
+export const IconTrash = (p: P) =>
+  base(p, <path d="M4.5 7h15M10 11v6M14 11v6M6 7l1 12.5A1.5 1.5 0 0 0 8.5 21h7a1.5 1.5 0 0 0 1.5-1.5L18 7M9 7V4.5h6V7" />);
+/** 连着的两台设备（正在控制本机） */
+export const IconLink = (p: P) =>
+  base(
+    p,
+    <>
+      <path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1 1" />
+      <path d="M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1-1" />
     </>,
   );
 
