@@ -3,12 +3,12 @@
 # ── 控制台界面（React，与桌面版同一份）──────────────────
 FROM node:22-bookworm-slim AS ui
 WORKDIR /ui
-COPY client/package.json client/package-lock.json ./
-RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
+COPY client/package.json client/pnpm-lock.yaml ./
+RUN corepack enable && pnpm install --frozen-lockfile
 COPY client/index.html client/vite.config.ts client/tsconfig.json ./
 COPY client/public ./public
 COPY client/src ./src
-RUN npm run build
+RUN pnpm run build
 
 # ── 服务（Rust）──────────────────────────────────────
 # web/ 是独立的 Cargo 工作区，只用到 crates/ 里的两个库，不需要根目录的工作区和中转服务器

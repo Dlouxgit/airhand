@@ -78,8 +78,8 @@ cargo test --quiet --lib e2e_reconnect -- --ignored
 
 step "前端"
 cd "$ROOT/client"
-[ -d node_modules ] || npm ci --no-audit --no-fund
-npm run --silent typecheck
-npm test
+[ -d node_modules ] || pnpm install --frozen-lockfile
+pnpm run --silent typecheck
+pnpm test
 
 step "全部通过"

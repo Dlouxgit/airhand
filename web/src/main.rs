@@ -18,7 +18,7 @@
 //! * `AIRHAND_WEB_CERT` / `AIRHAND_WEB_KEY`
 //!   HTTPS 证书和私钥（PEM）。文件不存在时生成一张自签名证书写到这里；不设置则每次启动临时生成
 //! * `AIRHAND_WEB_CERT_NAMES`  自动生成证书时写入的域名 / IP，逗号分隔，默认 `localhost`
-//! * `AIRHAND_WEB_ROOT`        控制台网页所在的目录（`client/` 里 `npm run build` 的输出），默认 `../client/dist`
+//! * `AIRHAND_WEB_ROOT`        控制台网页所在的目录（`client/` 里 `pnpm run build` 的输出），默认 `../client/dist`
 //!   （在 `web/` 里 `cargo run` 时正好是它；Docker 镜像里另有设置）
 //! * `RUST_LOG`                日志级别，默认 `info`
 
@@ -85,7 +85,7 @@ async fn main() -> Result<()> {
     let root = PathBuf::from(env_or("AIRHAND_WEB_ROOT", "../client/dist"));
     ensure!(
         root.join("index.html").is_file(),
-        "the console isn't built: {} has no index.html (run `npm run build` in client/, or set AIRHAND_WEB_ROOT)",
+        "the console isn't built: {} has no index.html (run `pnpm run build` in client/, or set AIRHAND_WEB_ROOT)",
         root.display()
     );
 
