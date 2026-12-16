@@ -57,6 +57,16 @@ struct SettingsView: View {
                     Text(L.t("fingerprint_hint"))
                 }
 
+                Section {
+                    Picker(L.t("route_preference"), selection: $app.settings.route) {
+                        ForEach(RoutePolicy.allCases, id: \.self) { policy in
+                            Text(L.t("route_\(policy.rawValue)")).tag(policy)
+                        }
+                    }
+                } footer: {
+                    Text(L.t("route_\(app.settings.route.rawValue)_hint"))
+                }
+
                 Section(L.t("settings_this_device")) {
                     VStack(alignment: .leading, spacing: 4) {
                         TextField(L.t("device_name"), text: $name, prompt: Text(AppModel.deviceName(AppSettings())))
@@ -105,8 +115,10 @@ struct SettingsView: View {
                     }
                     if UIDevice.current.userInterfaceIdiom == .phone {
                         Picker(L.t("session_orientation"), selection: $app.settings.sessionOrientation) {
-                            Text(L.t("orientation_portrait")).tag("portrait")
                             Text(L.t("orientation_landscape")).tag("landscape")
+                            Text(L.t("orientation_portrait")).tag("portrait")
+                            Text(L.t("orientation_remote")).tag("remote")
+                            Text(L.t("orientation_phone")).tag("phone")
                         }
                     }
                     Toggle(isOn: $app.settings.audio) { labeled("play_audio", "play_audio_desc") }

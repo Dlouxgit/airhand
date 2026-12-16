@@ -102,7 +102,6 @@ final class VideoDecoder {
     private var displaySerial: UInt64 = 0
     private var lastDisplayed: UInt64 = 0
 
-
     init(sync: AvSync, requestKeyframe: @escaping () -> Void, onTooLarge: @escaping (Codec, Int, Int) -> Void) {
         self.sync = sync
         self.requestKeyframe = requestKeyframe
@@ -166,6 +165,7 @@ final class VideoDecoder {
         queue.async {
             guard !self.released else { return }
             self.released = true
+            self.layer = nil
             self.dropPending()
             self.releaseSession()
             self.presentation.clear()

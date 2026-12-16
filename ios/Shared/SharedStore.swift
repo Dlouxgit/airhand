@@ -61,6 +61,7 @@ enum SharedStore {
 /// 设置（App 和扩展都读；只有 App 写）
 struct AppSettings: Codable, Equatable {
     var server: String = BuildDefaults.server
+    var route: RoutePolicy = .auto
     var fingerprint: String = BuildDefaults.fingerprint
     /// 第一次连上服务器时记下的证书指纹（指纹留空时）
     var trustServer: String? = nil
@@ -71,7 +72,7 @@ struct AppSettings: Codable, Equatable {
     var codec: String = ""
     /// auto / trackpad / touch
     var touchMode: String = "auto"
-    /// portrait / landscape：iPhone 进入远控会话时的方向
+    /// landscape / portrait / remote / phone：iPhone 进入远控会话时的方向
     var sessionOrientation: String = "landscape"
     var audio: Bool = true
     var avSync: Bool = false
@@ -89,6 +90,8 @@ struct AppSettings: Codable, Equatable {
     var preferViewOnly: Bool = false
     var preferExtension: Bool = false
 
+    private enum LegacyOrientationKey: String, CodingKey { case followPhoneOrientation }
+
     init() {}
 
     init(from decoder: Decoder) throws {
@@ -96,6 +99,7 @@ struct AppSettings: Codable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = AppSettings()
         server = (try? c.decode(String.self, forKey: .server)) ?? d.server
+        route = (try? c.decode(RoutePolicy.self, forKey: .route)) ?? d.route
         fingerprint = (try? c.decode(String.self, forKey: .fingerprint)) ?? d.fingerprint
         trustServer = try? c.decode(String.self, forKey: .trustServer)
         trustFp = try? c.decode(String.self, forKey: .trustFp)
@@ -103,8 +107,11 @@ struct AppSettings: Codable, Equatable {
         preset = (try? c.decode(String.self, forKey: .preset)) ?? d.preset
         codec = (try? c.decode(String.self, forKey: .codec)) ?? d.codec
         touchMode = (try? c.decode(String.self, forKey: .touchMode)) ?? d.touchMode
+        let legacyOrientation = try? decoder.container(keyedBy: LegacyOrientationKey.self)
+            .decode(Bool.self, forKey: .followPhoneOrientation)
         sessionOrientation = (try? c.decode(String.self, forKey: .sessionOrientation))
-            .flatMap { ["portrait", "landscape"].contains($0) ? $0 : nil } ?? d.sessionOrientation
+            .flatMap { ["portrait", "landscape", "remote", "phone"].contains($0) ? $0 : nil }
+            ?? (legacyOrientation.map { $0 ? "phone" : "remote" } ?? d.sessionOrientation)
         audio = (try? c.decode(Bool.self, forKey: .audio)) ?? d.audio
         avSync = (try? c.decode(Bool.self, forKey: .avSync)) ?? d.avSync
         navKeys = (try? c.decode(Bool.self, forKey: .navKeys)) ?? d.navKeys
