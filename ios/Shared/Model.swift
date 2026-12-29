@@ -151,11 +151,37 @@ enum ExtensionOrientation: String, CaseIterable {
     case follow, landscape, portrait
 }
 
+enum WorkspaceApp: String, CaseIterable {
+    case codex, chrome
+
+    static let controlsHeight: CGFloat = 64
+
+    // 与会话的可用画面共用同一组边距，避免把底部操作栏也算入远端屏幕。
+    func resolution(safeSize: CGSize) -> ExtensionResolution {
+        let w = max(1, safeSize.width), h = max(1, safeSize.height - Self.controlsHeight)
+        let minimum: CGFloat = self == .codex ? 480 : 540
+        let scale = min(2048 / max(w, h), max(1, minimum / min(w, h)))
+        func pixels(_ points: CGFloat) -> Int {
+            max(960, Int((points * scale / 2).rounded()) * 4)
+        }
+        return ExtensionResolution(width: pixels(w), height: pixels(h), follow: true, workspace: self)
+    }
+
+    // 弹出键盘时保持字号。Codex 的输入框在底部，Chrome 的地址栏在顶部。
+    func keyboardFrame(video: CGSize, safe: CGRect, available: CGRect) -> CGRect {
+        let scale = min(safe.width / video.width, max(0, safe.height - Self.controlsHeight) / video.height)
+        let w = video.width * scale, h = video.height * scale
+        let top = self == .codex ? available.maxY - h : available.minY
+        return CGRect(x: available.midX - w / 2, y: top, width: w, height: h)
+    }
+}
+
 struct ExtensionResolution: Hashable {
     let width: Int
     let height: Int
     // 仅本机使用，握手只发确定的像素数。
     var follow = false
+    var workspace: WorkspaceApp?
     var landscape: Bool { width > height }
     var orientation: ExtensionOrientation { follow ? .follow : landscape ? .landscape : .portrait }
     var valid: Bool {
@@ -163,7 +189,7 @@ struct ExtensionResolution: Hashable {
     }
 
     func oriented(_ wide: Bool) -> Self {
-        wide == landscape ? self : Self(width: height, height: width, follow: follow)
+        wide == landscape ? self : Self(width: height, height: width, follow: follow, workspace: workspace)
     }
 
     func selecting(_ mode: ExtensionOrientation, screen: Self) -> Self {

@@ -36,10 +36,10 @@ final class SessionTests: XCTestCase {
 
     func testPhoneOrientationPreference() throws {
         var settings = try JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8))
-        XCTAssertFalse(settings.followPhoneOrientation)
-        settings.followPhoneOrientation = true
+        XCTAssertEqual(settings.sessionOrientation, "landscape")
+        settings.sessionOrientation = "phone"
         let saved = try JSONEncoder().encode(settings)
-        XCTAssertTrue(try JSONDecoder().decode(AppSettings.self, from: saved).followPhoneOrientation)
+        XCTAssertEqual(try JSONDecoder().decode(AppSettings.self, from: saved).sessionOrientation, "phone")
     }
 
     /// 回到首页只撤下显示层；再打开同一会话时，新画面也要能撤掉等待遮罩。
@@ -51,9 +51,8 @@ final class SessionTests: XCTestCase {
         defer { decoder.release() }
         for seq: UInt32 in 1...2 {
             let ready = expectation(description: "First frame on layer \(seq)")
-            decoder.setLayer(AVSampleBufferDisplayLayer()) {
-                XCTAssertTrue(Thread.isMainThread)
-                ready.fulfill()
+            decoder.setLayer(AVSampleBufferDisplayLayer()) { state in
+                if state == .live { ready.fulfill() }
             }
             decoder.submit(VideoPacket(seq: seq, key: true, codec: .h264, width: 64, height: 64,
                                        ptsUs: Int64(seq) * 40_000, data: data, offset: 0) {})

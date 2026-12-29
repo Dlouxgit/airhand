@@ -117,6 +117,11 @@ fn extension_index(
     size: Option<ExtensionResolution>,
 ) -> Option<u8> {
     let name = screen.extension.as_deref()?;
+    let expected = match size {
+        #[cfg(target_os = "macos")]
+        Some(s) if s.workspace.is_some() => Some(virtual_display::workspace_pixels(s)?),
+        _ => size.map(|s| (s.width, s.height)),
+    };
     let main = displays.iter().find(|d| d.primary)?;
     displays
         .iter()
@@ -124,7 +129,7 @@ fn extension_index(
             !d.primary
                 && d.name == name
                 && (d.x, d.y) != (main.x, main.y)
-                && size.is_none_or(|s| (d.width, d.height) == (s.width, s.height))
+                && expected.is_none_or(|pixels| (d.width, d.height) == pixels)
         })
         .map(|i| i as u8)
 }
@@ -1492,6 +1497,7 @@ mod tests {
         let size = Some(ExtensionResolution {
             width: 1080,
             height: 2400,
+            workspace: None,
         });
         let mut screens = vec![d(0, "Main", 0, 1080, 2400), d(1, "VD", 1080, 1920, 1080)];
         assert_eq!(extension_index(&screens, &screen, size), None);

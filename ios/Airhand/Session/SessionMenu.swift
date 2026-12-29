@@ -41,7 +41,11 @@ struct SessionMenu: View {
                     tiles
                     if let size = session.extensionSize, size.width != size.height, session.extensionState == .on {
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("\(L.t("extension_orientation")) · \(size.width) × \(size.height) px").font(.subheadline)
+                            if let target = size.workspace {
+                                Text("\(L.t("extension_orientation")) · \(target == .codex ? "Codex" : "Chrome")").font(.subheadline)
+                            } else {
+                                Text("\(L.t("extension_orientation")) · \(size.width) × \(size.height) px").font(.subheadline)
+                            }
                             if session.extensionRotatable {
                                 ExtensionOrientationPicker(selection: Binding(
                                     get: { size.orientation }, set: session.setExtensionOrientation

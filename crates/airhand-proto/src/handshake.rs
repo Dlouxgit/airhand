@@ -249,11 +249,24 @@ pub enum RoutePolicy {
     RelayOnly,
 }
 
+/// 只能选择白名单中已打开的应用，不接受任意路径或启动参数。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode, serde::Deserialize)]
+#[cbor(index_only)]
+#[serde(rename_all = "camelCase")]
+pub enum WorkspaceApp {
+    #[n(0)]
+    Codex,
+    #[n(1)]
+    Chrome,
+}
+
 /// 扩展屏的实际像素数，与视频编码的短边上限无关。允许竖屏，最多一块 8K 屏。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 pub struct ExtensionResolution {
     pub width: u32,
     pub height: u32,
+    #[serde(default)]
+    pub workspace: Option<WorkspaceApp>,
 }
 
 impl ExtensionResolution {
@@ -261,6 +274,10 @@ impl ExtensionResolution {
         (320..=8192).contains(&self.width)
             && (320..=8192).contains(&self.height)
             && self.width * self.height <= 8192 * 4320
+            && (self.workspace.is_none()
+                || [self.width, self.height]
+                    .iter()
+                    .all(|n| (960..=4096).contains(n) && n % 4 == 0))
     }
 }
 
@@ -313,7 +330,16 @@ impl<C> Encode<C> for SessionMode {
             Self::Terminal => e.bool(true)?,
             Self::Application => e.u8(2)?,
             Self::ViewOnly => e.u8(3)?,
-            Self::Extension(size) => e.array(3)?.u8(4)?.u32(size.width)?.u32(size.height)?,
+            // 单独的模式编号让旧版被控端明确拒绝，不会回退到普通桌面。
+            Self::Extension(size) => match size.workspace {
+                Some(app) => e
+                    .array(4)?
+                    .u8(6)?
+                    .u32(size.width)?
+                    .u32(size.height)?
+                    .encode(app)?,
+                None => e.array(3)?.u8(4)?.u32(size.width)?.u32(size.height)?,
+            },
             Self::DeviceAction(action) => e.array(2)?.u8(5)?.encode(action)?,
         };
         Ok(())
@@ -334,6 +360,12 @@ impl<'b, C> Decode<'b, C> for SessionMode {
                 (Some(3), 4) => Ok(Self::Extension(ExtensionResolution {
                     width: d.u32()?,
                     height: d.u32()?,
+                    workspace: None,
+                })),
+                (Some(4), 6) => Ok(Self::Extension(ExtensionResolution {
+                    width: d.u32()?,
+                    height: d.u32()?,
+                    workspace: Some(d.decode()?),
                 })),
                 (Some(2), 5) => Ok(Self::DeviceAction(d.decode()?)),
                 _ => Err(minicbor::decode::Error::message("unknown session mode")),

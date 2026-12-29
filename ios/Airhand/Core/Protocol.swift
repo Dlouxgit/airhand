@@ -84,7 +84,11 @@ enum Commands {
         if route != .auto { c["route"] = route.rawValue }
         if terminal { c["terminal"] = true }
         if viewOnly { c["viewOnly"] = true }
-        if let size = extensionSize { c["extension"] = ["width": size.width, "height": size.height] }
+        if let size = extensionSize {
+            var display: JSON = ["width": size.width, "height": size.height]
+            if let workspace = size.workspace { display["workspace"] = workspace.rawValue }
+            c["extension"] = display
+        }
         return c
     }
 

@@ -956,7 +956,12 @@ where
         SessionMode::Application if locked || !p.gate.application() => {
             Some(Refusal::ApplicationUnavailable)
         }
-        SessionMode::Extension(size) if locked || !size.valid() || !p.gate.extension() => {
+        SessionMode::Extension(size)
+            if locked
+                || !size.valid()
+                || !p.gate.extension()
+                || (size.workspace.is_some() && !cfg!(target_os = "macos")) =>
+        {
             Some(Refusal::ExtensionUnavailable)
         }
         _ => None,
@@ -1218,7 +1223,11 @@ mod tests {
         let gate = TestGate::new(Some("482913"));
         let me = Identity::generate();
         let extend = |width, height| ControllerIntro {
-            mode: SessionMode::Extension(ExtensionResolution { width, height }),
+            mode: SessionMode::Extension(ExtensionResolution {
+                width,
+                height,
+                workspace: None,
+            }),
             ..test_intro()
         };
         let intro = extend(1179, 2556);
@@ -1276,6 +1285,7 @@ mod tests {
                 SessionMode::Extension(handshake::ExtensionResolution {
                     width: 1920,
                     height: 1080,
+                    workspace: None,
                 }),
                 Problem::ExtensionUnavailable,
             ),

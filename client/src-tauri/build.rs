@@ -26,11 +26,14 @@ fn main() {
             // 补屏的虚拟显示器（见 src/host/virtual_display/mac.rs）
             let vd = "src/host/virtual_display/mac.m";
             println!("cargo:rerun-if-changed={vd}");
+            let workspace = "src/host/virtual_display/workspace.m";
+            println!("cargo:rerun-if-changed={workspace}");
             cc::Build::new()
                 .std("gnu11")
                 .flag("-fobjc-arc")
                 .flag("-fblocks")
                 .file(vd)
+                .file(workspace)
                 .compile("airhand_vd");
             // 防窥模式盖在本机显示器上的黑窗口（见 src/host/virtual_display/curtain.rs）
             let curtain = "src/host/virtual_display/curtain.m";
@@ -44,6 +47,7 @@ fn main() {
             awdl_helper();
             for framework in [
                 "AppKit",
+                "ApplicationServices",
                 "AVFAudio",
                 "CoreAudio",
                 "CoreGraphics",

@@ -33,6 +33,7 @@ struct ConnectView: View {
     @State private var deleting: SavedDevice?
     @State private var closingTerminal: TerminalSession?
     @State private var matchScreen = true
+    @State private var workspace: WorkspaceApp?
     @State private var localOrientation = ExtensionOrientation.follow
     @State private var measuredScreen: ExtensionResolution?
     @State private var followCustom = false
@@ -279,7 +280,17 @@ struct ConnectView: View {
                     }
                 }
                 if app.settings.preferExtension {
-                    resolutionFields
+                    Picker(L.t("extension_mode"), selection: $workspace) {
+                        Text(L.t("workspace_screen")).tag(WorkspaceApp?.none)
+                        Text("Codex").tag(WorkspaceApp?.some(.codex))
+                        Text("Chrome").tag(WorkspaceApp?.some(.chrome))
+                    }.pickerStyle(.segmented)
+                    if workspace == nil {
+                        resolutionFields
+                    } else {
+                        Text(L.t("workspace_hint"))
+                            .font(.footnote).foregroundStyle(Theme.sub).fixedSize(horizontal: false, vertical: true)
+                    }
                 } else if app.settings.preferViewOnly || app.settings.preferTerminal {
                     Text(L.t(app.settings.preferViewOnly ? "view_only_hint" : "terminal_connect_hint"))
                         .font(.footnote).foregroundStyle(Theme.sub).fixedSize(horizontal: false, vertical: true)
@@ -369,7 +380,14 @@ struct ConnectView: View {
 
     private func openDevice(_ code: String) {
         if app.settings.preferExtension {
-            let size = chosenSize(screenResolution)
+            let size: ExtensionResolution
+            if let workspace {
+                let window = UIApplication.shared.connectedScenes
+                    .compactMap { ($0 as? UIWindowScene)?.keyWindow }.first(where: { !$0.isHidden })
+                size = workspace.resolution(safeSize: window?.safeAreaLayoutGuide.layoutFrame.size ?? UIScreen.main.bounds.size)
+            } else {
+                size = chosenSize(screenResolution)
+            }
             guard size.valid else { sizeError = true; return }
             app.connect(code: code, extensionSize: size)
         } else {

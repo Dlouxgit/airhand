@@ -33,6 +33,7 @@ final class Gestures {
     }
 
     enum Mode { case trackpad, touch, passthrough, multitouch }
+    var swipeToScroll = false
 
     struct P { var id: Int; var x: CGFloat; var y: CGFloat; var pt: CGPoint { CGPoint(x: x, y: y) } }
 
@@ -267,6 +268,8 @@ final class Gestures {
             case .touch:
                 if relative && lookGain != nil {
                     looking = true
+                } else if swipeToScroll && !relative {
+                    wheelAccY = 0
                 } else {
                     if !relative, let r = out.toRemote(CGPoint(x: startX, y: startY)) { out.move(r.x, r.y) }
                     out.button("left", true)
@@ -286,7 +289,10 @@ final class Gestures {
         case .trackpad:
             movePointer(dx, dy, dt)
         case .touch:
-            if dragging || looking {
+            if swipeToScroll && !relative && !dragging {
+                wheelAccY += dy * Self.wheelPerPx
+                flushWheel()
+            } else if dragging || looking {
                 if relative {
                     let size = out.contentSize()
                     let g = lookGain ?? 1
@@ -386,7 +392,7 @@ final class Gestures {
             case .touch:
                 if dragging {
                     out.button("left", false)
-                } else if !looking && !(turning && t - startT >= Self.tapMs) {
+                } else if !moved && !looking && !(turning && t - startT >= Self.tapMs) {
                     out.ripple(CGPoint(x: startX, y: startY))
                     click("left")
                 }

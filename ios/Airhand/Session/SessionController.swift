@@ -638,13 +638,15 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         if l?.usesPad != true { gamepads?.screen(nil) }
     }
 
+    private var workspace: Bool { session.extensionSize?.workspace != nil }
+
     private func updateOverlay() {
         let ready = session.phase == .live && ui.frameState == .live
         let hide = ready && (session.extensionSize == nil || session.extensionState == .on)
         video.isHidden = !session.phase.isActive
         overlayHost.view.isHidden = hide
-        let showControls = hide && UIDevice.current.userInterfaceIdiom == .phone && !session.os.isPhone
-            && !keyField.isFirstResponder && keyboardHeight == 0 && !session.viewOnly && session.extensionState != .on
+        let showControls = hide && (workspace || (UIDevice.current.userInterfaceIdiom == .phone && session.extensionState != .on))
+            && !session.os.isPhone && !keyField.isFirstResponder && keyboardHeight == 0 && !session.viewOnly
         if !showControls { mobileControls.releaseMouseButtons() }
         mobileControls.isHidden = !showControls
         menuButton.isHidden = !ready || showControls
@@ -657,7 +659,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         followDisplayOrientation()
         let b = view.bounds
         overlayHost.view.frame = b
-        mobileControls.layoutIn(b, insets: view.safeAreaInsets)
+        mobileControls.layoutIn(b, insets: view.safeAreaInsets, workspace: workspace)
         game.frame = availableRect()
         game.setNeedsLayout()
         var menuArea = b.inset(by: view.safeAreaInsets)
@@ -682,6 +684,12 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
 
     /// 画面能用的区域：去掉键盘和导航键
     private func availableRect() -> CGRect {
+        if workspace {
+            var safe = view.bounds.inset(by: view.safeAreaInsets)
+            let bottom = keyboardHeight > 0 ? max(0, keyboardHeight - view.safeAreaInsets.bottom) : WorkspaceApp.controlsHeight
+            safe.size.height = max(0, safe.height - bottom)
+            return safe
+        }
         var r = view.bounds
         r.size.height -= keyboardHeight
         if let nav = navHost, !nav.view.isHidden { r.size.height -= 52 + (keyboardHeight > 0 ? 0 : view.safeAreaInsets.bottom) }
@@ -692,6 +700,9 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
     private func fittedRect() -> CGRect {
         let avail = availableRect()
         guard let vs = session.videoSize, vs.width > 0, vs.height > 0 else { return avail }
+        if let target = session.extensionSize?.workspace, keyboardHeight > 0 {
+            return target.keyboardFrame(video: vs, safe: view.bounds.inset(by: view.safeAreaInsets), available: avail)
+        }
         let s = min(avail.width / vs.width, avail.height / vs.height)
         let size = CGSize(width: vs.width * s, height: vs.height * s)
         return CGRect(x: avail.midX - size.width / 2, y: avail.midY - size.height / 2, width: size.width, height: size.height)
@@ -730,7 +741,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
 
     // ───────────────────────────── 方向、模式 ─────────────────────────────
 
-    /// 只按实际屏幕方向切换，不跟随分屏窗口的宽高或对方上一帧视频。
+    /// 应用工作区跟随 iPad 分屏窗口，普通扩展屏跟随实际屏幕方向。
     private func followDisplayOrientation() {
         if onScreen, session.phase == .live, let display = session.virtualDisplay, display.size.follow,
            display.editable, let screen = view.window?.screen {
@@ -749,7 +760,8 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
             requestedLandscape = nil
             return
         }
-        let wide = bounds.width > bounds.height
+        let safe = view.bounds.inset(by: view.safeAreaInsets)
+        let wide = workspace ? safe.width > safe.height - WorkspaceApp.controlsHeight : bounds.width > bounds.height
         if wide == size.landscape { requestedLandscape = nil; return }
         guard requestedLandscape != wide else { return }
         requestedLandscape = wide
@@ -818,9 +830,10 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         if os.isPhone {
             gestures.mode = (session.hello?.touch ?? false) ? .multitouch : .passthrough
         } else {
-            let m = ui.mode ?? (app.settings.touchMode == "touch" ? "touch" : "trackpad")
+            let m = ui.mode ?? (workspace || app.settings.touchMode == "touch" ? "touch" : "trackpad")
             gestures.mode = m == "touch" ? .touch : .trackpad
         }
+        gestures.swipeToScroll = workspace
         gestures.relative = relative
         mobileControls.setPointerMode(gestures.mode == .trackpad && !session.viewOnly)
         ui.effectiveMode = gestures.mode == .touch ? "touch" : (gestures.mode == .trackpad ? "trackpad" : "phone")
@@ -831,6 +844,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
     func setMode(_ m: String) {
         ui.mode = m
         updateMode()
+        view.setNeedsLayout()
     }
 
     private func updateNavBar() {
@@ -1042,7 +1056,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
     }
 
     func pan(_ dx: CGFloat, _ dy: CGFloat) {
-        guard zoom > 1 else { return }
+        guard zoom > 1 || (workspace && keyboardHeight > 0) else { return }
         offset.x += dx
         offset.y += dy
         layoutVideo()

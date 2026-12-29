@@ -62,7 +62,7 @@ final class MobileControlsView: UIView {
         menu()
     }
 
-    func layoutIn(_ area: CGRect, insets: UIEdgeInsets) {
+    func layoutIn(_ area: CGRect, insets: UIEdgeInsets, workspace: Bool = false) {
         frame = area
         let safe = bounds.inset(by: insets)
         let landscape = safe.width > safe.height
@@ -80,8 +80,14 @@ final class MobileControlsView: UIView {
         place(right, pairCenter + spread, keyY, 52, 52)
         place(middle, wheelX - 50, wheelY, 52, 52)
         place(scrollControl, wheelX, wheelY, 48, 106)
-        place(keyboardButton, landscape ? safe.maxX - 110 : safe.midX - safe.width / 4, bottom - 26, 64, 52)
-        place(menuButton, landscape ? safe.maxX - 40 : safe.midX + safe.width / 4, bottom - 26, 64, 52)
+        if workspace && left.isHidden {
+            let h = WorkspaceApp.controlsHeight
+            place(keyboardButton, safe.midX - safe.width / 4, safe.maxY - h / 2, safe.width / 2, h)
+            place(menuButton, safe.midX + safe.width / 4, safe.maxY - h / 2, safe.width / 2, h)
+        } else {
+            place(keyboardButton, landscape ? safe.maxX - 110 : safe.midX - safe.width / 4, bottom - 26, 64, 52)
+            place(menuButton, landscape ? safe.maxX - 40 : safe.midX + safe.width / 4, bottom - 26, 64, 52)
+        }
     }
 
     func setPointerMode(_ enabled: Bool) {

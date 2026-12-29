@@ -25,6 +25,14 @@ The UI follows the system language (Chinese / English), dark theme.
 - **[Extend display](usage.md#wireless-second-display)**: use native pixels, scaled landscape or portrait presets, or a custom width and height. Under **Second display orientation** in the session menu, switch between landscape and portrait or select **Auto-rotate**.
 
 
+### Using Codex or Chrome on a Mac from iPhone or iPad
+
+Both ends need workspace support. Grant Airhand Screen Recording and Accessibility on the Mac, open the window you want and exit full screen. Close extra Codex panes if needed. On the iPhone or iPad, select **Extend display → Codex** or **Chrome**, then select a saved Mac or enter its control code. Select **Display only** for a regular second display.
+
+Airhand moves the current app window to a dedicated Retina display sized for the available space. Tap to click, swipe vertically to scroll, or hold and drag to select. Opening the keyboard keeps the same reading scale, aligned to the composer at the bottom in Codex or the address bar at the top in Chrome.
+
+The whole extended display is streamed, including anything else moved onto it. Airhand tries to restore the window's original size and position on disconnect. If the window cannot fit, check that it is visible, outside full screen and that the extended display is free.
+
 ### Gestures
 
 Two **input modes** (switch any time in the menu; the default is set in Settings — “Automatic” uses the trackpad for computers and touch for phones). The gesture help appears the first time you enter a remote screen:

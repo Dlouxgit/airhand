@@ -59,6 +59,8 @@ pub(crate) mod device;
 pub(crate) mod gpu;
 #[cfg(target_os = "macos")]
 mod mac;
+#[cfg(target_os = "macos")]
+pub(crate) use mac::workspace_pixels;
 #[cfg(windows)]
 mod manager;
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -368,7 +370,9 @@ impl Wanted {
                 {
                     self.controls.extension_scale = 0;
                 }
-            } else if size.is_some() && size != self.extension_size {
+            } else if self.extension_size.is_some_and(|s| s.workspace.is_some())
+                || (size.is_some() && size != self.extension_size)
+            {
                 self.extensions.insert(id, Extension::Failed);
                 return;
             }
@@ -1131,6 +1135,35 @@ mod tests {
     }
 
     #[test]
+    fn workspace_cannot_be_shared_even_with_a_legacy_controller() {
+        let mut w = Wanted {
+            running: true,
+            usable: true,
+            sessions: HashSet::from([1, 2]),
+            ..Wanted::default()
+        };
+        let now = Instant::now();
+        let size = Some(ExtensionResolution {
+            width: 1120,
+            height: 1980,
+            workspace: Some(airhand_proto::handshake::WorkspaceApp::Codex),
+        });
+        w.set_extension(1, true, size, now);
+        assert_eq!(w.extension(1, true, now), ExtensionState::On);
+        for request in [size, None] {
+            w.set_extension(2, true, request, now);
+            assert_eq!(w.extension(2, true, now), ExtensionState::Failed);
+        }
+        assert_eq!(
+            w.orient_extension(1, true, now).unwrap().workspace,
+            size.unwrap().workspace
+        );
+        w.leave(1, now);
+        w.set_extension(2, true, None, now);
+        assert_eq!(w.extension(2, true, now), ExtensionState::On);
+    }
+
+    #[test]
     fn shared_extension_keeps_its_resolution_until_released() {
         let mut w = Wanted {
             running: true,
@@ -1142,10 +1175,12 @@ mod tests {
         let portrait = Some(ExtensionResolution {
             width: 1080,
             height: 1920,
+            workspace: None,
         });
         let wide = Some(ExtensionResolution {
             width: 2560,
             height: 1440,
+            workspace: None,
         });
         w.set_extension(1, true, portrait, now);
         w.set_extension(2, true, wide, now);
@@ -1171,10 +1206,12 @@ mod tests {
         let portrait = Some(ExtensionResolution {
             width: 1080,
             height: 2400,
+            workspace: None,
         });
         let landscape = Some(ExtensionResolution {
             width: 2400,
             height: 1080,
+            workspace: None,
         });
         w.set_extension(1, true, portrait, now);
         assert_eq!(w.orient_extension(1, true, now), None);

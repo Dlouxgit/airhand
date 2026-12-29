@@ -25,7 +25,7 @@ struct SessionOverlay: View {
                         case nil, .starting: spinner(L.t("extension_starting"))
                         case .privacy: Text(L.t("extension_privacy"))
                         case .unavailable: Text(L.t("problem_extension_unavailable"))
-                        default: Text(L.t("extension_failed"))
+                        default: Text(L.t(session.extensionSize?.workspace == nil ? "extension_failed" : "workspace_failed"))
                         }
                         button(L.t("disconnect"), close)
                     } else {

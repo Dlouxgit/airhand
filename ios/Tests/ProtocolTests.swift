@@ -149,6 +149,35 @@ final class ProtocolTests: XCTestCase {
         let e = Commands.connect(code: "123456", resume: nil, settings: q, hostKey: nil, pairing: nil, audio: true, extensionSize: size)
         XCTAssertEqual(e.obj("extension")?.int("width"), size.width)
         XCTAssertEqual(e.obj("extension")?.int("height"), size.height)
+        XCTAssertNil(e.obj("extension")?["workspace"])
+    }
+
+    func testWorkspaceKeyboardKeepsWidthAndInputVisible() {
+        let safe = CGRect(x: 0, y: 59, width: 393, height: 759)
+        let available = CGRect(x: 0, y: 59, width: 393, height: 390)
+        for app in WorkspaceApp.allCases {
+            let size = app.resolution(safeSize: safe.size)
+            let frame = app.keyboardFrame(video: CGSize(width: size.width, height: size.height), safe: safe, available: available)
+            XCTAssertEqual(frame.width, safe.width, accuracy: 1)
+            XCTAssertEqual(app == .codex ? frame.maxY : frame.minY, app == .codex ? available.maxY : available.minY, accuracy: 1)
+        }
+    }
+
+    func testWorkspaceSizeAndTarget() {
+        for app in WorkspaceApp.allCases {
+            for safe in [CGSize(width: 393, height: 759), CGSize(width: 820, height: 1136),
+                         CGSize(width: 1120, height: 780), CGSize(width: 760, height: 372)] {
+                let size = app.resolution(safeSize: safe)
+                XCTAssertTrue(size.valid && size.follow)
+                XCTAssertTrue([size.width, size.height].allSatisfy { (960...4096).contains($0) && $0 % 4 == 0 })
+                XCTAssertEqual(CGFloat(size.width) / CGFloat(size.height), safe.width / (safe.height - 64), accuracy: 0.005)
+                XCTAssertEqual(size.oriented(!size.landscape).workspace, app)
+                let quality = Quality(fps: 30, kbps: 4000, maxShort: 1080, adaptive: true, codec: .h264)
+                let command = Commands.connect(code: "123456", resume: nil, settings: quality, hostKey: nil,
+                                               pairing: nil, audio: false, extensionSize: size)
+                XCTAssertEqual(command.obj("extension")?["workspace"] as? String, app.rawValue)
+            }
+        }
     }
 
     /// 会话事件 `gamepad` 的状态（Rust 的 `GamepadSupport`）；不认识的当作不支持。手柄的状态换算、合并和控制台一样
@@ -520,6 +549,20 @@ final class GestureTests: XCTestCase {
         g.pointerUp(b, remaining: 1, 80)
         g.up(a, 90)
         XCTAssertEqual(o.events.filter { $0 != "move" }, ["right↓", "right↑"])
+    }
+
+    func testWorkspaceSwipeScrollsWithoutClicking() {
+        let o = Out()
+        let g = Gestures()
+        g.out = o
+        g.mode = .touch
+        g.swipeToScroll = true
+        var p = Gestures.P(id: 1, x: 100, y: 100)
+        g.down(p, 0)
+        p.y += 40
+        g.move([p], 50)
+        g.up(p, 80)
+        XCTAssertEqual(o.events.filter { $0 != "move" }, ["wheel"])
     }
 
     func testTwoFingerDragScrolls() {

@@ -65,6 +65,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use airhand_proto::handshake::{ExtensionResolution, WorkspaceApp};
 use anyhow::{Context, Result, bail};
 use objc2_core_graphics::{
     CGDirectDisplayID, CGDisplayBounds, CGDisplayCopyDisplayMode, CGDisplayIsBuiltin,
@@ -112,6 +113,13 @@ const MODE_ARG: &str = "--virtual-display-mode";
 const REPORT: &str = "airhand-virtual-display-mode";
 
 unsafe extern "C" {
+    fn ah_workspace_present(
+        display: u32,
+        codex: c_int,
+        min_width: *mut u32,
+        min_height: *mut u32,
+    ) -> *mut c_void;
+    fn ah_workspace_restore(window: *mut c_void);
     fn ah_vd_supported() -> c_int;
     fn ah_vd_create(
         width: u32,
@@ -235,14 +243,32 @@ impl Default for Shape {
 
 impl Shape {
     /// 扩展屏传来的是像素而不是 Retina 点数，竖屏和奇数尺寸也不取整。
-    fn extension(size: airhand_proto::handshake::ExtensionResolution) -> Self {
+    fn extension(size: ExtensionResolution) -> Self {
         let per_mm = 110.0 / 25.4;
+        let hidpi = size.workspace.is_some();
+        let scale = if hidpi { 2 } else { 1 };
+        let (width, height) = (size.width / scale, size.height / scale);
         Self {
-            width: size.width,
-            height: size.height,
-            hidpi: false,
-            mm: (size.width as f64 / per_mm, size.height as f64 / per_mm),
+            width,
+            height,
+            hidpi,
+            mm: (width as f64 / per_mm, height as f64 / per_mm),
         }
+    }
+
+    fn enlarged(size: ExtensionResolution, min_width: u32, min_height: u32) -> Option<Self> {
+        let scale = (2.0 * min_width as f64 / size.width as f64)
+            .max(2.0 * min_height as f64 / size.height as f64);
+        if scale <= 1.0 || scale > 3.0 {
+            return None;
+        }
+        let pixels = |n: u32| (n as f64 * scale / 4.0).ceil() as u32 * 4;
+        let adjusted = ExtensionResolution {
+            width: pixels(size.width),
+            height: pixels(size.height),
+            ..size
+        };
+        adjusted.valid().then(|| Self::extension(adjusted))
     }
 
     /// 和一块显示器一样：`points` 是它的大小（点），`pixels` 是像素，`mm` 是物理尺寸
@@ -603,8 +629,30 @@ fn follow_mode(vd: &VirtualDisplay, watch: &mut ModeWatch) {
     }
 }
 
+// 扩展屏出现在采集列表时，窗口不一定已经移过去。成功适配后才允许会话使用这块屏。
+static PRESENTED: Mutex<Option<(CGDirectDisplayID, ExtensionResolution)>> = Mutex::new(None);
+
+pub(crate) fn workspace_pixels(size: ExtensionResolution) -> Option<(u32, u32)> {
+    let (id, request) = (*PRESENTED.lock().unwrap())?;
+    (request == size).then(|| pixels(id))?
+}
+
+struct WorkspaceWindow {
+    request: ExtensionResolution,
+    handle: NonNull<c_void>,
+}
+
+impl Drop for WorkspaceWindow {
+    fn drop(&mut self) {
+        *PRESENTED.lock().unwrap() = None;
+        unsafe { ah_workspace_restore(self.handle.as_ptr()) };
+    }
+}
+
 /// 虚拟显示器（预备着，或者补着屏）
 struct Filling {
+    // Rust 按字段顺序释放，先恢复窗口再撤屏。
+    window: Option<WorkspaceWindow>,
     display: VirtualDisplay,
     custom: bool,
     _running: power::Running,
@@ -667,6 +715,7 @@ fn run() {
     let can_create = usable();
     let mut curtain: Option<(Curtain, Instant)> = None;
     let mut filling: Option<Filling> = None;
+    let mut enlarged: Option<(ExtensionResolution, Shape)> = None;
     // 本机能用的显示器从什么时候起一直在
     let mut usable_since: Option<Instant> = None;
     let mut retry_at: Option<Instant> = None;
@@ -766,7 +815,20 @@ fn run() {
                 || (ready && (standby.is_some() || (fill && filling.is_some()))));
         // 预备屏可能已镜像着内建屏。不能在镜像组里原地改模式；有本机屏时才可撤掉重建。
         let custom = size.filter(|_| extend && !fill);
-        let shape = custom.map_or(shape, Shape::extension);
+        let workspace = custom.filter(|s| s.workspace.is_some());
+        if let Some(f) = &mut filling
+            && f.window
+                .as_ref()
+                .is_some_and(|w| Some(w.request) != workspace)
+        {
+            f.window = None;
+            bump();
+        }
+        enlarged = enlarged.filter(|(s, _)| Some(*s) == workspace);
+        let shape = enlarged
+            .map(|(_, shape)| shape)
+            .or_else(|| custom.map(Shape::extension))
+            .unwrap_or(shape);
         if wanted
             && !fill
             && filling.as_ref().is_some_and(|f| {
@@ -809,6 +871,7 @@ fn run() {
                             mirror(vd.id, b);
                         }
                         filling = Some(Filling {
+                            window: None,
                             display: vd,
                             custom: custom.is_some(),
                             _running: power::keep_running(),
@@ -869,6 +932,47 @@ fn run() {
                     && w.due(now)
                 {
                     follow_mode(&f.display, w);
+                }
+            }
+        }
+        if let Some(request) = workspace
+            && let Some(f) = &mut filling
+            && f.window.is_none()
+            && online.contains(&f.display.id)
+            && !CGDisplayIsMain(f.display.id)
+            && CGDisplayMirrorsDisplay(f.display.id) == 0
+            && f.display.shape.mode() == shape.mode()
+        {
+            let id = f.display.id;
+            let bounds = CGDisplayBounds(id).size;
+            if (bounds.width as u32, bounds.height as u32) == (shape.width, shape.height) {
+                let (mut width, mut height) = (0, 0);
+                let handle = unsafe {
+                    ah_workspace_present(
+                        id,
+                        (request.workspace == Some(WorkspaceApp::Codex)) as c_int,
+                        &mut width,
+                        &mut height,
+                    )
+                };
+                if let Some(handle) = NonNull::new(handle) {
+                    f.window = Some(WorkspaceWindow { request, handle });
+                    *PRESENTED.lock().unwrap() = Some((id, request));
+                    bump();
+                } else if enlarged.is_none()
+                    && let Some(next) = Shape::enlarged(request, width, height)
+                {
+                    enlarged = Some((request, next));
+                    continue;
+                } else {
+                    warn!("could not fit the selected application window");
+                    let mut w = HUB.wants.lock().unwrap();
+                    if w.extension_size == Some(request) {
+                        for state in w.extensions.values_mut() {
+                            *state = super::Extension::Failed;
+                        }
+                        bump();
+                    }
                 }
             }
         }
@@ -1042,10 +1146,28 @@ mod tests {
     }
 
     #[test]
+    fn workspace_preserves_aspect_and_hidpi_for_a_wide_minimum() {
+        let size = ExtensionResolution {
+            width: 1120,
+            height: 1960,
+            workspace: Some(WorkspaceApp::Codex),
+        };
+        let shape = Shape::extension(size);
+        assert_eq!(shape.mode().points, (560, 980));
+        assert_eq!(shape.pixels(), (1120, 1960));
+        let wide = Shape::enlarged(size, 720, 980).unwrap();
+        assert_eq!(wide.mode().points, (720, 1260));
+        assert_eq!(wide.pixels(), (1440, 2520));
+        assert!(Shape::enlarged(size, 560, 980).is_none());
+        assert!(Shape::enlarged(size, 1800, 980).is_none());
+    }
+
+    #[test]
     fn extension_uses_the_controllers_pixels_not_retina_points() {
         let shape = Shape::extension(airhand_proto::handshake::ExtensionResolution {
             width: 1179,
             height: 2556,
+            workspace: None,
         });
         assert_eq!(shape.pixels(), (1179, 2556));
         assert_eq!(shape.mode().points, shape.pixels());

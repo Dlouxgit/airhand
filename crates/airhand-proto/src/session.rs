@@ -366,6 +366,7 @@ impl VirtualDisplaySettings {
         let size = crate::handshake::ExtensionResolution {
             width: self.width,
             height: self.height,
+            workspace: None,
         };
         (size.valid() || (!self.follow && self.width == 0 && self.height == 0))
             && matches!(self.scale, 0 | 1 | 100 | 125 | 150 | 175 | 200)

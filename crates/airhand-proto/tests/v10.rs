@@ -132,9 +132,33 @@ fn signal_and_handshake_layout() {
         SessionMode::Extension(airhand_proto::handshake::ExtensionResolution {
             width: 1080,
             height: 1920,
+            workspace: None,
         }),
         "8304190438190780",
     );
+    for (app, tag) in [
+        (airhand_proto::handshake::WorkspaceApp::Codex, "00"),
+        (airhand_proto::handshake::WorkspaceApp::Chrome, "01"),
+    ] {
+        let size = airhand_proto::handshake::ExtensionResolution {
+            width: 1080,
+            height: 1920,
+            workspace: Some(app),
+        };
+        assert!(size.valid());
+        assert!(
+            !airhand_proto::handshake::ExtensionResolution {
+                width: 1081,
+                ..size
+            }
+            .valid()
+        );
+        golden(
+            SessionMode::Extension(size),
+            &format!("8406190438190780{tag}"),
+        );
+    }
+    assert!(framing::decode_known::<SessionMode>(&[0x84, 6, 1, 1, 2]).is_err());
     golden(
         SessionMode::DeviceAction(DeviceAction::LockScreen),
         "820500",
