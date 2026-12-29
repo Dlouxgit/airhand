@@ -309,6 +309,7 @@ export interface ServerSettings {
    */
   set(server: string, fingerprint: string): Promise<ServerConfig>;
   setRelays(relays: Relay[]): Promise<ServerConfig>;
+  promote(server: string): Promise<ServerConfig>;
   open(server: string): SessionLink & { dispose(): void };
 }
 

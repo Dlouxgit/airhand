@@ -182,6 +182,56 @@ pub fn save(mut list: Vec<Relay>) -> Result<()> {
     })
 }
 
+/// Promote a saved relay to the host's primary server in one config-file edit.
+/// Keep the old primary as an extra so switching back needs no re-entry.
+pub fn promote(server: &str) -> Result<super::ServerChoice> {
+    let previous = super::server_config();
+    let mut promoted = None;
+    super::edit(|doc| {
+        ensure!(
+            super::configured_server(doc) == previous.server,
+            "the primary server changed; reopen settings and try again"
+        );
+        let mut list = read(doc);
+        let index = list
+            .iter()
+            .position(|r| r.server == server)
+            .ok_or_else(|| anyhow::anyhow!("the saved server no longer exists"))?;
+        let next = list.remove(index);
+        let choice = super::ServerChoice::new(
+            &next.server,
+            if next.fingerprint.is_empty() {
+                next.remembered.as_deref().unwrap_or("")
+            } else {
+                &next.fingerprint
+            },
+        )?;
+        list.push(Relay {
+            name: String::new(),
+            server: previous.server.clone(),
+            fingerprint: previous.fingerprint.clone(),
+            remembered: previous.remembered.clone(),
+        });
+        // Old device entries without a server belong to the former primary.
+        if let Some(devices) = doc.get_mut("device").and_then(Item::as_array_of_tables_mut) {
+            for device in devices.iter_mut() {
+                if !device.contains_key("server") {
+                    device["server"] = value(&previous.server);
+                }
+            }
+        }
+        super::put_server(doc, &choice);
+        put(doc, &list);
+        promoted = Some((choice, list));
+        Ok(())
+    })?;
+    let (choice, list) =
+        promoted.ok_or_else(|| anyhow::anyhow!("can't save the primary server"))?;
+    apply(list);
+    super::apply_server(&choice);
+    Ok(choice)
+}
+
 pub fn remember(server: &str, fp: &[u8; 32]) -> Result<()> {
     update(|list| {
         if let Some(r) = list

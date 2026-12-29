@@ -743,6 +743,20 @@ function ServerPage() {
   const app = useStore((s) => s.app);
   // null：列表；""：添加；其他：编辑该地址。
   const [editing, setEditing] = useState<string | null>(null);
+  const [promoteError, setPromoteError] = useState<Problem | null>(null);
+  const promote = async (server: string) => {
+    if (!app || !api.serverSettings || store.get().savingServers || sessions.length) return;
+    store.setSavingServers(true);
+    setPromoteError(null);
+    try {
+      const cfg = await api.serverSettings.promote(server);
+      store.configureServers(app, cfg, server);
+    } catch (e) {
+      setPromoteError(toProblem(e));
+    } finally {
+      store.setSavingServers(false);
+    }
+  };
   return (
     <>
       <h1 className="page-title">{t("settings.server")}</h1>
@@ -776,11 +790,16 @@ function ServerPage() {
                 ? <span className="badge">{t("server.selected")}</span>
                 : <button className="ghost-btn small" disabled={busy || editing !== null}
                     onClick={() => store.selectServer(r.server)}>{t("server.select")}</button>)}
+              {OS === "mac" && api.serverSettings && index > 0 &&
+                <button className="ghost-btn small" disabled={busy || editing !== null || sessions.length > 0}
+                  title={t(sessions.length ? "server.promoteBusy" : "server.promoteHint")}
+                  onClick={() => void promote(r.server)}>{t("server.promote")}</button>}
               {api.serverSettings && <button className="ghost-btn small" disabled={inUse || busy || editing !== null}
                 onClick={() => setEditing(r.server)}>{t("server.edit")}</button>}
             </Row>
           );
         })}
+        {promoteError && <div className="row field-error" role="alert">{problemText(promoteError)}</div>}
         {app && api.serverSettings && (editing !== null ? (
           <div className="row stack">
             <ServerForm original={editing} onCancel={() => setEditing(null)} onSaved={(cfg, select) => {

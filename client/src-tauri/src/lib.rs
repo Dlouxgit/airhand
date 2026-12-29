@@ -918,6 +918,25 @@ async fn set_relays(
     server_config().await
 }
 
+/// Switch the host to a saved server while keeping the former primary in the list.
+#[tauri::command]
+async fn promote_relay(
+    state: tauri::State<'_, AppState>,
+    server: String,
+) -> Result<config::ServerConfig, Problem> {
+    #[cfg(windows)]
+    if state.service_mode {
+        return Err(Problem::failed("changing the host server from a saved relay is unavailable in service mode"));
+    }
+    #[cfg(not(windows))]
+    let _ = state;
+    tauri::async_runtime::spawn_blocking(move || config::relays::promote(&server))
+        .await
+        .map_err(Problem::failed)?
+        .map_err(|e| Problem::failed(format!("{e:#}")))?;
+    server_config().await
+}
+
 /// 主窗口切换界面语言
 #[tauri::command]
 fn set_language(app: AppHandle, lang: Lang) {
@@ -1255,6 +1274,7 @@ pub fn run() {
             server_config,
             set_server_config,
             set_relays,
+            promote_relay,
             update_status,
             update_check,
             update_install,

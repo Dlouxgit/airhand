@@ -79,6 +79,7 @@ const serverSettings: ServerSettings = {
   get: () => invoke<ServerConfig>("server_config"),
   set: (server, fingerprint) => invoke<ServerConfig>("set_server_config", { server, fingerprint }),
   setRelays: (relays) => invoke<ServerConfig>("set_relays", { relays }),
+  promote: (server) => invoke<ServerConfig>("promote_relay", { server }),
   open: (server) => new ConsoleLink(async () => {
     const url = new URL(await invoke<string>("console_url"));
     url.searchParams.set("relay", server);
