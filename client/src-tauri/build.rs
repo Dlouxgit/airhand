@@ -28,12 +28,15 @@ fn main() {
             println!("cargo:rerun-if-changed={vd}");
             let workspace = "src/host/virtual_display/workspace.m";
             println!("cargo:rerun-if-changed={workspace}");
+            let apps = "src/host/running_apps.m";
+            println!("cargo:rerun-if-changed={apps}");
             cc::Build::new()
                 .std("gnu11")
                 .flag("-fobjc-arc")
                 .flag("-fblocks")
                 .file(vd)
                 .file(workspace)
+                .file(apps)
                 .compile("airhand_vd");
             // 防窥模式盖在本机显示器上的黑窗口（见 src/host/virtual_display/curtain.rs）
             let curtain = "src/host/virtual_display/curtain.m";

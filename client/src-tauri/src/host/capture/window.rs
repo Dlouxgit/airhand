@@ -175,6 +175,7 @@ impl Window {
             title,
             width: r.right.abs_diff(r.left),
             height: r.bottom.abs_diff(r.top),
+            app: None,
         })
     }
 

@@ -23,6 +23,8 @@ mod pace;
 mod pipeline;
 mod power;
 #[cfg(target_os = "macos")]
+mod running_apps;
+#[cfg(target_os = "macos")]
 pub(crate) mod sck;
 mod session;
 pub(crate) mod terminal;

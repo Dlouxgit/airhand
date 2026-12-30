@@ -163,6 +163,59 @@ final class ProtocolTests: XCTestCase {
         }
     }
 
+    func testWorkspaceZoomPersistsAcrossReconnectAndRelayChange() {
+        let file = "zoom-test-\(UUID().uuidString).json"
+        defer { SharedStore.remove(file) }
+        let store = DeviceStore(file: file)
+        store.connected(code: "111111", name: "A", os: "macOS", resume: "", hostKey: "first")
+        store.saveWorkspaceZoom(1300, for: .codex, hostKey: "first")
+        store.saveWorkspaceZoom(1150, for: .chrome, hostKey: "first")
+        let reopened = DeviceStore(file: file)
+        reopened.connected(code: "111111", name: "A", os: "macOS", resume: "", hostKey: "first")
+        XCTAssertEqual(reopened.workspaceZoom(for: .codex, hostKey: "first"), 1300)
+        XCTAssertEqual(reopened.workspaceZoom(for: .chrome, hostKey: "first"), 1150)
+        reopened.connected(code: "222222", name: "A", os: "macOS", resume: "", hostKey: "first")
+        reopened.saveWorkspaceZoom(1000, for: .chrome, hostKey: "first")
+        reopened.remove("111111")
+        let afterReset = DeviceStore(file: file)
+        XCTAssertNil(afterReset.workspaceZoom(for: .chrome, hostKey: "first"))
+        XCTAssertEqual(afterReset.workspaceZoom(for: .codex, hostKey: "first"), 1300)
+        afterReset.remove("222222")
+        XCTAssertNil(DeviceStore(file: file).workspaceZoom(for: .codex, hostKey: "first"))
+    }
+
+    func testWorkspaceZoomDoesNotFollowReusedCode() {
+        let file = "zoom-test-\(UUID().uuidString).json"
+        defer { SharedStore.remove(file) }
+        let store = DeviceStore(file: file)
+        store.connected(code: "111111", name: "A", os: "macOS", resume: "", hostKey: "first")
+        store.saveWorkspaceZoom(1250, for: .codex, hostKey: "first")
+        store.connected(code: "111111", name: "B", os: "macOS", resume: "", hostKey: "second")
+        store.saveWorkspaceZoom(1501, for: .codex, hostKey: "second")
+        store.saveWorkspaceZoom(1250, for: .codex, hostKey: nil)
+        XCTAssertNil(DeviceStore(file: file).workspaceZoom(for: .codex, hostKey: "second"))
+    }
+
+    func testAppFollowLeavesLegacyDesktopConnected() {
+        let size = WorkspaceApp.codex.resolution(safeSize: CGSize(width: 393, height: 759))
+        let cmd = Commands.followApps(3, size)
+        XCTAssertEqual(cmd["followApps"] as? [Int], [size.width, size.height])
+        XCTAssertEqual(cmd["on"] as? Bool, false)
+        XCTAssertEqual(cmd.str("cmd"), "extend")
+    }
+
+    func testMacAppsSearchPinsAndSelection() throws {
+        let apps = try ["Chrome", "Codex", "备忘录"].enumerated().map { i, name in
+            try XCTUnwrap(RunningMacApp(["id": i, "title": name, "app": ["bundle": name, "active": i == 1] as JSON]))
+        }
+        XCTAssertEqual(RunningMacApp.visible(apps, query: "", pins: ["备忘录", "Chrome"]).map(\.id), [2, 0, 1])
+        XCTAssertEqual(RunningMacApp.visible(apps, query: " cOd ", pins: []).map(\.id), [1])
+        XCTAssertEqual(RunningMacApp.visible(apps, query: "忘", pins: []).map(\.id), [2])
+        XCTAssertNil(Commands.application(3, nil)["window"])
+        XCTAssertEqual(Commands.application(3, 142).int("window"), 142)
+        XCTAssertNil(RunningMacApp(["id": 1, "title": "Window"]))
+    }
+
     func testWorkspaceSizeAndTarget() {
         for app in WorkspaceApp.allCases {
             for safe in [CGSize(width: 393, height: 759), CGSize(width: 820, height: 1136),
@@ -437,7 +490,7 @@ final class GestureTests: XCTestCase {
         func button(_ b: String, _ down: Bool) { events.append("\(b)\(down ? "↓" : "↑")") }
         func wheel(_ dx: Int, _ dy: Int) { events.append("wheel") }
         func zoom(_ factor: CGFloat, _ focus: CGPoint) { events.append("zoom") }
-        func pan(_ dx: CGFloat, _ dy: CGFloat) {}
+        func pan(_ dx: CGFloat, _ dy: CGFloat) { events.append("pan") }
         func follow() {}
         func haptic() { onHaptic?() }
         func ripple(_ p: CGPoint) {}
@@ -504,6 +557,66 @@ final class GestureTests: XCTestCase {
     }
 
     @MainActor
+    func testMacAppAndZoomControls() {
+        let overlay = MobileControlsView()
+        overlay.setPointerMode(false)
+        let area = CGRect(x: 0, y: 0, width: 393, height: 852)
+        overlay.layoutIn(area, insets: .zero, workspace: true, apps: true, reflow: true)
+        let controls = overlay.subviews.filter { !$0.isHidden }
+        XCTAssertEqual(controls.count, 4)
+        for button in controls {
+            XCTAssertTrue(overlay.hitTest(button.center, with: nil) === button)
+            XCTAssertFalse(controls.contains { $0 !== button && $0.frame.intersects(button.frame) })
+        }
+        let zoom = controls.first { $0.accessibilityLabel == L.t("workspace_zoom") } as? UIButton
+        XCTAssertEqual(zoom?.menu?.children.count, 3)
+        overlay.layoutIn(area, insets: .zero, workspace: true, apps: false, reflow: true)
+        XCTAssertEqual(zoom?.isHidden, false)
+        overlay.layoutIn(area, insets: .zero, workspace: false, apps: true)
+        XCTAssertEqual(zoom?.isHidden, true)
+    }
+
+    func testWorkspaceZoomStepsAndBounds() {
+        XCTAssertEqual(WorkspaceZoomAction.enlarge.scale(from: 1000), 1100)
+        XCTAssertEqual(WorkspaceZoomAction.enlarge.scale(from: 1500), 1500)
+        XCTAssertEqual(WorkspaceZoomAction.reduce.scale(from: 1150), 1100)
+        XCTAssertEqual(WorkspaceZoomAction.reduce.scale(from: 1000), 1000)
+        XCTAssertEqual(WorkspaceZoomAction.fit.scale(from: 1400), 1000)
+    }
+
+    func testReflowKeepsWindowEdgesInTheViewport() {
+        let fit = CGRect(x: 0, y: 59, width: 393, height: 694)
+        for (app, width, scale) in [(WorkspaceApp.codex, 480, 1500), (.chrome, 626, 1150)] {
+            let cmd = Commands.workspaceZoom(3, app, scale)
+            XCTAssertEqual(cmd.str("cmd"), "workspaceZoom")
+            XCTAssertEqual(cmd.str("app"), app.rawValue)
+            XCTAssertEqual(cmd.int("zoom"), scale)
+            let video = WorkspaceApp.videoFrame(fit: fit, zoom: scale)
+            XCTAssertEqual(video.origin, fit.origin)
+            let right = video.minX + CGFloat(width) / 720 * video.width
+            XCTAssertLessThanOrEqual(right, fit.maxX)
+            XCTAssertEqual(right, fit.maxX, accuracy: 1)
+        }
+    }
+
+    func testZoomedWorkspacePansWithoutRemoteScrollOrRightClick() {
+        let out = Out(), g = Gestures()
+        g.out = out
+        g.mode = .touch
+        g.swipeToScroll = true
+        g.panZoomedWorkspace = true
+        var a = Gestures.P(id: 1, x: 100, y: 100), b = Gestures.P(id: 2, x: 200, y: 100)
+        g.down(a, 0)
+        g.pointerDown(b, [a, b], 5)
+        a.x += 30
+        b.x += 30
+        g.move([a, b], 40)
+        g.pointerUp(b, remaining: 1, 60)
+        g.up(a, 80)
+        XCTAssertEqual(out.events.filter { $0 != "move" }, ["pan"])
+    }
+
+    @MainActor
     func testFloatingControlsHitTestingAndRelease() throws {
         let overlay = MobileControlsView()
         var events: [String] = []
@@ -514,7 +627,7 @@ final class GestureTests: XCTestCase {
                             : UIEdgeInsets(top: 59, left: 0, bottom: 34, right: 0)
             overlay.layoutIn(area, insets: safe)
             XCTAssertNil(overlay.hitTest(CGPoint(x: area.midX, y: area.midY), with: nil))
-            for control in overlay.subviews {
+            for control in overlay.subviews where !control.isHidden {
                 XCTAssertTrue(area.inset(by: safe).contains(control.frame))
                 XCTAssertTrue(overlay.hitTest(control.center, with: nil) === control)
                 XCTAssertFalse(overlay.subviews.contains { $0 !== control && $0.frame.intersects(control.frame) })

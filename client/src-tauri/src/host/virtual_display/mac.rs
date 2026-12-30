@@ -113,6 +113,7 @@ const MODE_ARG: &str = "--virtual-display-mode";
 const REPORT: &str = "airhand-virtual-display-mode";
 
 unsafe extern "C" {
+    fn ah_workspace_frontmost() -> c_int;
     fn ah_workspace_present(
         display: u32,
         codex: c_int,
@@ -120,6 +121,7 @@ unsafe extern "C" {
         min_height: *mut u32,
     ) -> *mut c_void;
     fn ah_workspace_restore(window: *mut c_void);
+    fn ah_workspace_zoom(window: *mut c_void, display: u32, zoom: u16) -> u16;
     fn ah_vd_supported() -> c_int;
     fn ah_vd_create(
         width: u32,
@@ -242,6 +244,17 @@ impl Default for Shape {
 }
 
 impl Shape {
+    // 短边过窄时部分 macOS 默认选择 1x 模式，窗口一直等不到目标点数。
+    // 只扩大应用工作区，保留宽高比；普通扩展屏仍严格遵守请求的像素数。
+    fn initial(size: ExtensionResolution) -> Self {
+        if size.workspace.is_some()
+            && let Some(larger) = Self::enlarged(size, 720, 720)
+        {
+            return larger;
+        }
+        Self::extension(size)
+    }
+
     /// 扩展屏传来的是像素而不是 Retina 点数，竖屏和奇数尺寸也不取整。
     fn extension(size: ExtensionResolution) -> Self {
         let per_mm = 110.0 / 25.4;
@@ -629,12 +642,43 @@ fn follow_mode(vd: &VirtualDisplay, watch: &mut ModeWatch) {
     }
 }
 
+pub(crate) fn workspace_frontmost() -> Option<WorkspaceApp> {
+    match unsafe { ah_workspace_frontmost() } {
+        1 => Some(WorkspaceApp::Codex),
+        2 => Some(WorkspaceApp::Chrome),
+        _ => None,
+    }
+}
+
 // 扩展屏出现在采集列表时，窗口不一定已经移过去。成功适配后才允许会话使用这块屏。
-static PRESENTED: Mutex<Option<(CGDirectDisplayID, ExtensionResolution)>> = Mutex::new(None);
+struct Presentation {
+    id: CGDirectDisplayID,
+    request: ExtensionResolution,
+    zoom: u16,
+    pending: Option<u16>,
+}
+
+static PRESENTED: Mutex<Option<Presentation>> = Mutex::new(None);
 
 pub(crate) fn workspace_pixels(size: ExtensionResolution) -> Option<(u32, u32)> {
-    let (id, request) = (*PRESENTED.lock().unwrap())?;
-    (request == size).then(|| pixels(id))?
+    let guard = PRESENTED.lock().unwrap();
+    let p = guard.as_ref()?;
+    (p.request == size).then(|| pixels(p.id))?
+}
+
+pub(crate) fn workspace_zoom(size: ExtensionResolution) -> Option<u16> {
+    let guard = PRESENTED.lock().unwrap();
+    let p = guard.as_ref()?;
+    (p.request == size).then_some(p.zoom)
+}
+
+pub(crate) fn request_workspace_zoom(size: ExtensionResolution, zoom: u16) {
+    let mut guard = PRESENTED.lock().unwrap();
+    if let Some(p) = guard.as_mut().filter(|p| p.request == size) {
+        p.pending = Some(zoom);
+        drop(guard);
+        HUB.wants.lock().unwrap().poke();
+    }
 }
 
 struct WorkspaceWindow {
@@ -827,7 +871,7 @@ fn run() {
         enlarged = enlarged.filter(|(s, _)| Some(*s) == workspace);
         let shape = enlarged
             .map(|(_, shape)| shape)
-            .or_else(|| custom.map(Shape::extension))
+            .or_else(|| custom.map(Shape::initial))
             .unwrap_or(shape);
         if wanted
             && !fill
@@ -957,7 +1001,12 @@ fn run() {
                 };
                 if let Some(handle) = NonNull::new(handle) {
                     f.window = Some(WorkspaceWindow { request, handle });
-                    *PRESENTED.lock().unwrap() = Some((id, request));
+                    *PRESENTED.lock().unwrap() = Some(Presentation {
+                        id,
+                        request,
+                        zoom: 1000,
+                        pending: None,
+                    });
                     bump();
                 } else if enlarged.is_none()
                     && let Some(next) = Shape::enlarged(request, width, height)
@@ -974,6 +1023,23 @@ fn run() {
                         bump();
                     }
                 }
+            }
+        }
+        // Only this worker touches the AX handle. Do not hold a mutex or block
+        // the session's input/keepalive loop while the application reflows.
+        if let Some(window) = filling.as_ref().and_then(|f| f.window.as_ref()) {
+            let pending = PRESENTED
+                .lock()
+                .unwrap()
+                .as_mut()
+                .and_then(|p| p.pending.take().map(|zoom| (p.id, zoom)));
+            if let Some((id, requested)) = pending {
+                let zoom = unsafe { ah_workspace_zoom(window.handle.as_ptr(), id, requested) };
+                if let Some(p) = PRESENTED.lock().unwrap().as_mut() {
+                    p.zoom = zoom;
+                }
+                info!(requested, zoom, "workspace reflow");
+                bump();
             }
         }
         if filling.is_none() && curtain.is_none() {
@@ -1143,6 +1209,24 @@ mod tests {
             assert_eq!(w.next.is_some(), i < MODE_CHECKS, "第 {i} 次");
             at += SETTLE;
         }
+    }
+
+    #[test]
+    fn narrow_workspace_starts_in_a_desktop_hidpi_mode() {
+        let portrait = ExtensionResolution {
+            width: 960,
+            height: 1696,
+            workspace: Some(WorkspaceApp::Codex),
+        };
+        assert_eq!(Shape::initial(portrait).mode().points, (720, 1272));
+        assert_eq!(
+            Shape::initial(ExtensionResolution {
+                workspace: None,
+                ..portrait
+            })
+            .pixels(),
+            (960, 1696)
+        );
     }
 
     #[test]

@@ -60,7 +60,9 @@ pub(crate) mod gpu;
 #[cfg(target_os = "macos")]
 mod mac;
 #[cfg(target_os = "macos")]
-pub(crate) use mac::workspace_pixels;
+pub(crate) use mac::{
+    request_workspace_zoom, workspace_frontmost, workspace_pixels, workspace_zoom,
+};
 #[cfg(windows)]
 mod manager;
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -683,6 +685,18 @@ impl Lease {
 
     pub fn extension_shared(&self) -> bool {
         HUB.wants.lock().unwrap().extension_shared(self.session_id)
+    }
+
+    /// 同一会话从一个应用切到另一个时，在同一把锁里更换请求，避免先撤屏再建屏。
+    #[cfg(target_os = "macos")]
+    pub(super) fn follow_app(&self, size: Option<ExtensionResolution>) {
+        let mut w = HUB.wants.lock().unwrap();
+        w.extensions.remove(&self.session_id);
+        if let Some(size) = size {
+            w.set_extension(self.session_id, true, Some(size), Instant::now());
+        }
+        w.poke();
+        displays_changed();
     }
 
     pub fn orient_extension(&self, landscape: bool) -> Option<ExtensionResolution> {

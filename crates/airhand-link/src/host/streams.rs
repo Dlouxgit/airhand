@@ -284,8 +284,14 @@ pub(crate) fn request(m: ControllerMsg) -> Option<Request> {
         ControllerMsg::ViewOnly { on } => Request::ViewOnly(on),
         ControllerMsg::Mic { enabled } => Request::Mic(enabled),
         ControllerMsg::Privacy { on } => Request::Privacy(on),
-        ControllerMsg::Extend { on } => Request::Extend(on),
+        ControllerMsg::Extend { on, follow_apps } => Request::Extend(on, follow_apps),
         ControllerMsg::OrientExtension { landscape } => Request::OrientExtension(landscape),
+        ControllerMsg::WorkspaceZoom { app, zoom } => {
+            if !(1000..=1500).contains(&zoom) {
+                return None;
+            }
+            Request::WorkspaceZoom(app, zoom)
+        }
         ControllerMsg::VirtualDisplay(settings) => {
             if !settings.valid() {
                 return None;
@@ -838,13 +844,26 @@ mod tests {
             Some(Request::HostMute(true))
         );
         assert_eq!(
-            request(ControllerMsg::Extend { on: true }),
-            Some(Request::Extend(true))
+            request(ControllerMsg::Extend {
+                on: true,
+                follow_apps: None
+            }),
+            Some(Request::Extend(true, None))
         );
         assert_eq!(
             request(ControllerMsg::OrientExtension { landscape: false }),
             Some(Request::OrientExtension(false))
         );
+        let app = airhand_proto::handshake::WorkspaceApp::Chrome;
+        for zoom in [1000, 1150, 1500] {
+            assert_eq!(
+                request(ControllerMsg::WorkspaceZoom { app, zoom }),
+                Some(Request::WorkspaceZoom(app, zoom))
+            );
+        }
+        for zoom in [0, 999, 1501, u16::MAX] {
+            assert_eq!(request(ControllerMsg::WorkspaceZoom { app, zoom }), None);
+        }
         let settings = airhand_proto::session::VirtualDisplaySettings {
             scale: 1,
             ..Default::default()

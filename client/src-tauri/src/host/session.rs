@@ -24,7 +24,7 @@ use airhand_link::host::{
     resolve_view, serve,
 };
 use airhand_proto::MAX_STREAMS;
-use airhand_proto::handshake::{ExtensionResolution, SessionMode};
+use airhand_proto::handshake::{ExtensionResolution, SessionMode, WorkspaceApp};
 use airhand_proto::session::{
     ByeReason, DisplayInfo, ExtensionState, HostHello, HostMsg, InputEvent, MicState, Notice,
     PrivacyState, QualitySettings, StreamView, stricter_short,
@@ -282,6 +282,10 @@ pub async fn run(inc: Incoming, gate: Arc<DesktopGate>) -> Result<()> {
                 )));
             }
             let mut desktop = Desktop::new(session_id, senders, slot, admitted.key, admitted.mode);
+            #[cfg(target_os = "macos")]
+            {
+                desktop.ios = FollowApps::supported(&admitted.os);
+            }
             desktop.identity = Some(identity);
             #[cfg(windows)]
             let desktop = Either::Left(desktop);
@@ -298,6 +302,40 @@ pub async fn run(inc: Incoming, gate: Arc<DesktopGate>) -> Result<()> {
     result
 }
 
+/// 前台变化才申请或撤销。适配失败时保留桌面，切走再回来才重试。
+#[cfg(target_os = "macos")]
+#[derive(Default)]
+struct FollowApps {
+    size: Option<(u32, u32)>,
+    front: Option<WorkspaceApp>,
+}
+
+#[cfg(target_os = "macos")]
+impl FollowApps {
+    fn supported(os: &str) -> bool {
+        os.split_ascii_whitespace().next().is_some_and(|name| {
+            name.eq_ignore_ascii_case("iOS") || name.eq_ignore_ascii_case("iPadOS")
+        })
+    }
+
+    fn active(&self) -> Option<ExtensionResolution> {
+        let (width, height) = self.size?;
+        Some(ExtensionResolution {
+            width,
+            height,
+            workspace: Some(self.front?),
+        })
+    }
+
+    fn change(&mut self, front: Option<WorkspaceApp>) -> bool {
+        if self.size.is_none() || self.front == front {
+            return false;
+        }
+        self.front = front;
+        true
+    }
+}
+
 /// 桌面版一个会话里的东西
 struct Desktop {
     session_id: u64,
@@ -307,6 +345,14 @@ struct Desktop {
     gate: Option<Arc<DesktopGate>>,
     /// 握手指定的独立扩展屏：没有这块屏时不采集，不能切到普通桌面。
     extension: Option<ExtensionResolution>,
+    #[cfg(target_os = "macos")]
+    ios: bool,
+    #[cfg(target_os = "macos")]
+    apps: super::running_apps::Library,
+    #[cfg(target_os = "macos")]
+    follow: FollowApps,
+    #[cfg(target_os = "macos")]
+    focus_tick: Interval,
     /// 认证完成后暂存，控制端确认了握手（[`Platform::confirmed`]）才发布为活动控制端。
     identity: Option<(
         Arc<DesktopGate>,
@@ -352,7 +398,13 @@ struct Desktop {
     display_changes: watch::Receiver<u64>,
     /// 告诉过控制端的防窥状态（一样的不再发）
     privacy_sent: Option<Privacy>,
-    extension_sent: Option<(ExtensionState, Option<bool>, bool)>,
+    extension_sent: Option<(
+        ExtensionState,
+        Option<bool>,
+        bool,
+        Option<WorkspaceApp>,
+        Option<u16>,
+    )>,
     #[cfg(windows)]
     virtual_sent: Option<airhand_proto::session::VirtualDisplayStatus>,
     extended_view: ExtendedView,
@@ -413,6 +465,8 @@ impl Mic {
 
 /// 会话开始之后定时要做的事
 enum Tick {
+    #[cfg(target_os = "macos")]
+    Focus,
     Clipboard,
     /// 声音采集打不开（`Some`）/ 恢复了
     Audio(Option<String>),
@@ -445,6 +499,14 @@ impl Desktop {
     ) -> Self {
         let screens = virtual_display::join(session_id);
         Self {
+            #[cfg(target_os = "macos")]
+            ios: false,
+            #[cfg(target_os = "macos")]
+            apps: super::running_apps::Library::default(),
+            #[cfg(target_os = "macos")]
+            follow: FollowApps::default(),
+            #[cfg(target_os = "macos")]
+            focus_tick: ticker(Duration::from_millis(400)),
             session_id,
             view_only: mode == SessionMode::ViewOnly,
             controller,
@@ -544,12 +606,26 @@ impl Desktop {
                 .filter(|s| s.width != s.height)
                 .map(|s| s.width > s.height);
             let shared = landscape.is_some() && self.screens.extension_shared();
-            let status = (state, landscape, shared);
+            #[cfg(target_os = "macos")]
+            let workspace = self.follow.front.filter(|_| state == ExtensionState::On);
+            #[cfg(not(target_os = "macos"))]
+            let workspace = None;
+            #[cfg(target_os = "macos")]
+            let zoom = self
+                .extension
+                .or(self.follow.active())
+                .filter(|s| state == ExtensionState::On && s.workspace.is_some() && !shared)
+                .and_then(virtual_display::workspace_zoom);
+            #[cfg(not(target_os = "macos"))]
+            let zoom = None;
+            let status = (state, landscape, shared, workspace, zoom);
             if self.extension_sent != Some(status) {
                 self.out.send(&HostMsg::Extension {
                     state,
                     landscape,
                     shared,
+                    workspace,
+                    zoom,
                 })?;
                 self.extension_sent = Some(status);
             }
@@ -565,7 +641,11 @@ impl Desktop {
         let (mut now, screen) =
             list_displays(self.extension.is_none().then_some(&self.screens)).await;
         // 切换显示模式的瞬间可能列不出来，不用空列表代替上一份，也不能用旧列表确认新屏就绪。
-        let index = extension_index(&now, &screen, self.extension);
+        #[cfg(target_os = "macos")]
+        let expected = self.extension.or(self.follow.active());
+        #[cfg(not(target_os = "macos"))]
+        let expected = self.extension;
+        let index = extension_index(&now, &screen, expected);
         if now.is_empty() {
             now.clone_from(&self.displays);
         }
@@ -828,6 +908,11 @@ impl Desktop {
 
     async fn change_mode(&mut self, on: bool) -> Result<()> {
         self.view_only = on;
+        #[cfg(target_os = "macos")]
+        if on {
+            self.follow = FollowApps::default();
+            self.apps = Default::default();
+        }
         if let Some((_, _, a)) = &mut self.identity {
             // 本机可能在握手确认前收回权限。
             a.mode = if on {
@@ -1098,7 +1183,7 @@ impl Platform for Desktop {
         }
         match req {
             Request::ViewOnly(on) => self.change_mode(on).await?,
-            Request::View(_) | Request::Privacy(_) | Request::Extend(_)
+            Request::View(_) | Request::Privacy(_) | Request::Extend(..)
                 if self.extension.is_some() => {}
             Request::Input(_) if self.extension.is_some() && self.view.is_empty() => {}
             // 只有 ScreenCast 的会话只能看，手柄和麦克风也不能用来操作本机。
@@ -1190,10 +1275,53 @@ impl Platform for Desktop {
                 self.privacy_at_start = false; // 手动操作比握手里的状态新
                 self.screens.set_privacy(on);
             }
-            Request::Extend(on) => {
-                if self.extension_sent.is_some() {
+            Request::Extend(on, follow) => {
+                if self.extension_sent.is_some() && !self.view_only {
+                    #[cfg(target_os = "macos")]
+                    if let Some((width, height)) = follow {
+                        let size = ExtensionResolution {
+                            width,
+                            height,
+                            workspace: Some(airhand_proto::handshake::WorkspaceApp::Codex),
+                        };
+                        if !on
+                            && self.ios
+                            && size.valid()
+                            && self.follow.size != Some((width, height))
+                        {
+                            info!(width, height, "enabled app auto-fit");
+                            self.screens.set_extension(false, None);
+                            self.follow = FollowApps {
+                                size: Some((width, height)),
+                                front: None,
+                            };
+                        }
+                        return Ok(());
+                    }
+                    #[cfg(not(target_os = "macos"))]
+                    if follow.is_some() {
+                        return Ok(());
+                    }
+                    #[cfg(target_os = "macos")]
+                    {
+                        self.follow = FollowApps::default();
+                    }
                     self.screens.set_extension(on, None);
                     self.refresh_displays().await?;
+                }
+            }
+            Request::WorkspaceZoom(_app, _zoom) => {
+                #[cfg(target_os = "macos")]
+                if self.identity.is_none()
+                    && !self.view_only
+                    && matches!(
+                        self.extension_sent,
+                        Some((ExtensionState::On, _, false, _, Some(_)))
+                    )
+                    && let Some(size) = self.extension.or(self.follow.active())
+                    && size.workspace == Some(_app)
+                {
+                    virtual_display::request_workspace_zoom(size, _zoom);
                 }
             }
             Request::OrientExtension(landscape) => {
@@ -1214,7 +1342,17 @@ impl Platform for Desktop {
                         .configure_virtual_display(self.extension.is_some(), _settings);
                 }
             }
-            // 终端会话的请求由会话自己处理（见 airhand_link::host::terminal），到不了这里
+            // 只有已确认的 iOS 普通控制会话可请求本机运行中的 App。独立扩展屏不切换到其他应用。
+            #[cfg(target_os = "macos")]
+            Request::Application(id)
+                if self.ios
+                    && !self.view_only
+                    && self.extension.is_none()
+                    && self.identity.is_none() =>
+            {
+                let response = self.apps.handle(id).await;
+                self.out.send(&response)?;
+            }
             Request::Terminal(_) | Request::Application(_) => {}
             Request::Mic(enabled) => {
                 self.mic.wanted = enabled;
@@ -1232,15 +1370,20 @@ impl Platform for Desktop {
     }
 
     async fn next_event(&mut self) -> Tick {
-        let sharing = async {
+        let platform_event = async {
             #[cfg(target_os = "linux")]
             if let Some(sharing) = &mut self.sharing {
                 return Tick::Wayland(sharing.next().await);
             }
+            #[cfg(target_os = "macos")]
+            if self.follow.size.is_some() && self.identity.is_none() && !self.view_only {
+                self.focus_tick.tick().await;
+                return Tick::Focus;
+            }
             std::future::pending().await
         };
         tokio::select! {
-            event = sharing => event,
+            event = platform_event => event,
             _ = self.clip_tick.tick(), if self.clip.is_some() => Tick::Clipboard,
             // 声音采集打不开 / 恢复了（只在控制端开着声音时）
             failure = audio_failure(&mut self.sound) => Tick::Audio(failure),
@@ -1265,6 +1408,14 @@ impl Platform for Desktop {
     async fn event(&mut self, tick: Tick) -> Result<Option<ByeReason>> {
         let session_id = self.session_id;
         match tick {
+            #[cfg(target_os = "macos")]
+            Tick::Focus => {
+                if self.follow.change(virtual_display::workspace_frontmost()) {
+                    info!(app=?self.follow.front, "workspace foreground changed");
+                    self.screens.follow_app(self.follow.active());
+                    self.refresh_displays().await?;
+                }
+            }
             #[cfg(target_os = "linux")]
             Tick::Wayland(event) => match event {
                 wayland::Event::Waiting => {
@@ -1440,6 +1591,36 @@ mod tests {
 
     fn view(displays: &[u8]) -> Vec<StreamView> {
         displays.iter().copied().map(StreamView::display).collect()
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn follow_apps_recognizes_versioned_apple_mobile_clients() {
+        assert!(FollowApps::supported("iOS 26.7.3"));
+        assert!(FollowApps::supported("iPadOS 18.0"));
+        assert!(FollowApps::supported("ios"));
+        assert!(!FollowApps::supported("macOS 26.0"));
+        assert!(!FollowApps::supported("iOSOther"));
+        assert!(!FollowApps::supported(""));
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn follow_apps_only_retries_after_a_foreground_change() {
+        let mut follow = FollowApps::default();
+        let codex = Some(WorkspaceApp::Codex);
+        let chrome = Some(WorkspaceApp::Chrome);
+        assert!(!follow.change(codex));
+        follow.size = Some((960, 1696));
+        assert!(!follow.change(None));
+        assert!(follow.change(codex));
+        assert!(!follow.change(codex));
+        assert!(follow.change(chrome));
+        assert_eq!(follow.active().unwrap().workspace, chrome);
+        assert!(!follow.change(chrome));
+        assert!(follow.change(None));
+        assert!(follow.active().is_none());
+        assert!(follow.change(chrome));
     }
 
     #[test]

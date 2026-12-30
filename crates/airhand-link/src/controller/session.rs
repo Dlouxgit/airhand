@@ -294,15 +294,25 @@ pub enum SessionEvent {
         route: RouteStats,
     },
     /// 被控端发来的提示，由控制台按自己的界面语言显示
-    Notice { notice: NoticeView },
+    Notice {
+        notice: NoticeView,
+    },
     /// 被控端复制了文本（只发给浏览器，见 [`super::Frontend::Browser`]；桌面版直接写入本机剪贴板）
-    Clipboard { text: String },
+    Clipboard {
+        text: String,
+    },
     /// 被控端复制了文件（只发给浏览器、Android，见 [`super::Frontend::Browser`]；桌面版直接放进本机剪贴板）：
     /// 用户选中的那几项。界面要内容时从 [`super::ControllerService::remote_files`] 取（编号是 `clip`）
-    ClipboardFiles { clip: u32, items: Vec<FileEntry> },
+    ClipboardFiles {
+        clip: u32,
+        items: Vec<FileEntry>,
+    },
     /// 剪贴板里的文件传不了（被控端那边的、本机这边的）：`name` 是哪个文件，`error` 是为什么
     /// （例如只能走中转、又超过了服务器允许的大小），界面按自己的语言显示
-    FileError { name: String, error: FileError },
+    FileError {
+        name: String,
+        error: FileError,
+    },
     /// 被控端现在能不能接本机的麦克风（见 [`super`] 的"麦克风"）：会话开始时一次，之后有变化再来。
     /// 被控端不支持（版本旧）时不会有。`detail`：出错时给排查问题用的技术信息（英文）
     Mic {
@@ -316,8 +326,14 @@ pub enum SessionEvent {
         detail: Option<String>,
     },
     /// 本会话请求静音被控端的状态；不支持时不发
-    HostMute { on: bool, failed: bool },
-    ViewOnly { on: bool, locked: bool },
+    HostMute {
+        on: bool,
+        failed: bool,
+    },
+    ViewOnly {
+        on: bool,
+        locked: bool,
+    },
     VirtualDisplay {
         status: Option<VirtualDisplayStatus>,
     },
@@ -327,6 +343,10 @@ pub enum SessionEvent {
         #[serde(skip_serializing_if = "Option::is_none")]
         landscape: Option<bool>,
         shared: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        workspace: Option<airhand_proto::handshake::WorkspaceApp>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        zoom: Option<u16>,
     },
     Applications {
         state: ApplicationState,
@@ -340,9 +360,15 @@ pub enum SessionEvent {
         detail: Option<String>,
     },
     /// 第 `pad` 个手柄该怎么震（大马达、小马达，0-255），直到下一次；都是 0 是停下
-    Rumble { pad: u8, large: u8, small: u8 },
+    Rumble {
+        pad: u8,
+        large: u8,
+        small: u8,
+    },
     /// 终端会话握手确认后，可接回的终端（没有时也会收到空列表）
-    TerminalAvailable { terminals: Vec<AvailableTerminal> },
+    TerminalAvailable {
+        terminals: Vec<AvailableTerminal>,
+    },
     /// 终端开好了 / 接回来了（`resumed`，见 `airhand_proto::terminal`）。`token`：断线重连之后接回它用的
     /// （32 位十六进制）；`offset`：接下来的输出从第几个字节开始（接回来的比要的晚：中间丢了一段）
     TerminalOpened {
@@ -355,9 +381,16 @@ pub enum SessionEvent {
     },
     /// 终端的输出：解好的文字（一个字符被拆在两条里时，前半截留到下一条）。`bytes`：这些文字是几个字节，
     /// 界面显示了就加到收到的位置上，用来确认（[`super::Command::TerminalAck`]）、接回终端
-    TerminalOutput { term: u32, data: String, bytes: u32 },
+    TerminalOutput {
+        term: u32,
+        data: String,
+        bytes: u32,
+    },
     /// 终端里的程序退出了（输出都已经来了）。`code`：退出码（不知道时没有）
-    TerminalExited { term: u32, code: Option<i32> },
+    TerminalExited {
+        term: u32,
+        code: Option<i32>,
+    },
     /// 终端开不了、接不回来。不认识的原因（对方的版本更新）是 `unavailable`。`detail`：技术信息（英文）
     TerminalFailed {
         term: u32,
@@ -365,7 +398,10 @@ pub enum SessionEvent {
         detail: Option<String>,
     },
     /// `retry=false` 表示对方主动断开，不应自动重连
-    Closed { reason: Problem, retry: bool },
+    Closed {
+        reason: Problem,
+        retry: bool,
+    },
 }
 
 /// [`Notice`] 发给控制台时的 JSON 形状：`{ "kind": "captureFailed", "detail": "..." }`
@@ -957,6 +993,8 @@ pub(super) async fn run(
                     state,
                     landscape,
                     shared,
+                    workspace,
+                    zoom,
                 } => {
                     let state = if state.is_known() {
                         state
@@ -967,6 +1005,8 @@ pub(super) async fn run(
                         state,
                         landscape,
                         shared,
+                        workspace,
+                        zoom,
                     });
                 }
                 HostMsg::Gamepad { state, detail } => {
@@ -1490,6 +1530,8 @@ mod tests {
                 state: ExtensionState::Starting,
                 landscape: Some(false),
                 shared: false,
+                workspace: None,
+                zoom: None,
             })
             .unwrap(),
             json!({"type": "extension", "state": "starting", "landscape": false, "shared": false})

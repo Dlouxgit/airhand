@@ -280,8 +280,9 @@ impl Platform for Phone {
             Request::Mic(_) => {}
             // 手机被控端没有防窥模式和扩展屏：不发状态，控制端不会显示开关
             Request::Privacy(_)
-            | Request::Extend(_)
+            | Request::Extend(..)
             | Request::OrientExtension(_)
+            | Request::WorkspaceZoom(..)
             | Request::VirtualDisplay(_)
             | Request::HostMute(_) => {}
             // 手机开不了终端（Gate::terminal 默认不提供，终端会话进不来；终端的请求也不会到平台）

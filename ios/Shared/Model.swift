@@ -156,6 +156,11 @@ enum WorkspaceApp: String, CaseIterable {
 
     static let controlsHeight: CGFloat = 64
 
+    static func videoFrame(fit: CGRect, zoom: Int) -> CGRect {
+        let scale = CGFloat(zoom) / 1000
+        return CGRect(origin: fit.origin, size: CGSize(width: fit.width * scale, height: fit.height * scale))
+    }
+
     // 与会话的可用画面共用同一组边距，避免把底部操作栏也算入远端屏幕。
     func resolution(safeSize: CGSize) -> ExtensionResolution {
         let w = max(1, safeSize.width), h = max(1, safeSize.height - Self.controlsHeight)

@@ -167,9 +167,10 @@ pub enum Request {
     /// 打开 / 关闭防窥模式（见 `airhand_proto::session` 的"防窥模式"）。不支持的平台什么也不做
     Privacy(bool),
     /// 打开 / 关闭本会话的无线扩展屏
-    Extend(bool),
+    Extend(bool, Option<(u32, u32)>),
     /// 切换独立扩展屏方向（true 横屏，false 竖屏）
     OrientExtension(bool),
+    WorkspaceZoom(airhand_proto::handshake::WorkspaceApp, u16),
     VirtualDisplay(airhand_proto::session::VirtualDisplaySettings),
     /// 远程终端的请求：会话自己处理（[`super::terminal`]），不会到平台
     Terminal(TermRequest),
@@ -945,7 +946,10 @@ mod tests {
             ControllerMsg::Clipboard { text: "hi".into() },
             ControllerMsg::Privacy { on: true },
             ControllerMsg::HostMute { on: true },
-            ControllerMsg::Extend { on: true },
+            ControllerMsg::Extend {
+                on: true,
+                follow_apps: None,
+            },
             ControllerMsg::OrientExtension { landscape: false },
             ControllerMsg::VirtualDisplay(Default::default()),
             ControllerMsg::Mic { enabled: true },

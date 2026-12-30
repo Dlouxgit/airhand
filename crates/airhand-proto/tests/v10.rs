@@ -408,8 +408,27 @@ fn session_messages_layout() {
         },
         "821682f5f4",
     );
-    golden(ControllerMsg::Extend { on: true }, "820f81f5");
-    golden(ControllerMsg::Extend { on: false }, "820f81f4");
+    golden(
+        ControllerMsg::Extend {
+            on: true,
+            follow_apps: None,
+        },
+        "820f81f5",
+    );
+    golden(
+        ControllerMsg::Extend {
+            on: false,
+            follow_apps: None,
+        },
+        "820f81f4",
+    );
+    golden(
+        ControllerMsg::Extend {
+            on: false,
+            follow_apps: Some((960, 1696)),
+        },
+        "820f82f4821903c01906a0",
+    );
     golden(
         ControllerMsg::OrientExtension { landscape: true },
         "821281f5",
@@ -419,6 +438,8 @@ fn session_messages_layout() {
             state: ExtensionState::On,
             landscape: None,
             shared: false,
+            workspace: None,
+            zoom: None,
         },
         "82128103",
     );
@@ -427,8 +448,37 @@ fn session_messages_layout() {
             state: ExtensionState::On,
             landscape: Some(false),
             shared: true,
+            workspace: None,
+            zoom: None,
         },
         "82128303f4f5",
+    );
+    golden(
+        HostMsg::Extension {
+            state: ExtensionState::On,
+            landscape: None,
+            shared: false,
+            workspace: Some(airhand_proto::handshake::WorkspaceApp::Chrome),
+            zoom: None,
+        },
+        "82128403f6f401",
+    );
+    golden(
+        HostMsg::Extension {
+            state: ExtensionState::On,
+            landscape: None,
+            shared: false,
+            workspace: Some(airhand_proto::handshake::WorkspaceApp::Chrome),
+            zoom: Some(1100),
+        },
+        "82128503f6f40119044c",
+    );
+    golden(
+        ControllerMsg::WorkspaceZoom {
+            app: airhand_proto::handshake::WorkspaceApp::Codex,
+            zoom: 1500,
+        },
+        "821582001905dc",
     );
     golden(
         HostMsg::Gamepad {
@@ -598,6 +648,7 @@ fn application_session_messages() {
                 title: "Test".into(),
                 width: 800,
                 height: 600,
+                app: None,
             }],
             first_seq: 12,
         },

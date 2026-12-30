@@ -300,6 +300,12 @@ pub enum HostMsg {
         /// 共用期间不能切换方向。
         #[cbor(n(2), skip_if = "is_false")]
         shared: bool,
+        /// 普通桌面中当前已适配的应用。切回原桌面时省略。
+        #[n(3)]
+        workspace: Option<crate::handshake::WorkspaceApp>,
+        /// 窗口完成重排后可安全放大的千分比。省略时控制端不能发送 WorkspaceZoom。
+        #[n(4)]
+        zoom: Option<u16>,
     },
     /// 应用会话：选择时是可选窗口列表，选中后只报告该窗口。first_seq 是该窗口的首帧序号，
     /// 控制和视频通道独立到达，换窗口时不能把上一窗口的在途帧显示在新窗口里。
@@ -409,6 +415,17 @@ open_enum! {
     }
 }
 
+/// 普通桌面的应用切换器。只传应用本身的信息，不传路径和窗口标题。
+#[derive(Encode, Decode, Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct RunningApp {
+    #[n(0)]
+    pub bundle: String,
+    #[n(1)]
+    pub active: bool,
+    #[n(2)]
+    pub icon: Option<String>,
+}
+
 /// id 仅限本次会话和本次列举，不是系统窗口句柄。
 #[derive(Encode, Decode, Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct AppWindow {
@@ -420,6 +437,9 @@ pub struct AppWindow {
     pub width: u32,
     #[n(3)]
     pub height: u32,
+    #[n(4)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub app: Option<RunningApp>,
 }
 
 open_enum! {
@@ -999,8 +1019,11 @@ pub enum ControllerMsg {
     Extend {
         #[n(0)]
         on: bool,
+        /// 桌面会话按前台应用临时适配 Codex 或 Chrome。on 固定为 false，旧被控端忽略附加字段，保持桌面。
+        #[n(1)]
+        follow_apps: Option<(u32, u32)>,
     },
-    /// 只适用于应用会话。None 停止采集并重新列举；再次选择当前窗口将其还原、激活。
+    /// 应用会话：None 停止采集并重新列举。Mac 普通桌面：None 列出运行中的应用，选择时只激活，不切换采集模式。
     #[n(16)]
     Application {
         #[n(0)]
@@ -1027,6 +1050,13 @@ pub enum ControllerMsg {
         #[n(0)]
         on: bool,
     },
+    #[n(21)]
+    WorkspaceZoom {
+        #[n(0)]
+        app: crate::handshake::WorkspaceApp,
+        #[n(1)]
+        zoom: u16,
+    },
 }
 
 impl ControllerMsg {
@@ -1049,6 +1079,7 @@ impl ControllerMsg {
             | Self::Privacy { .. }
             | Self::Extend { .. }
             | Self::OrientExtension { .. }
+            | Self::WorkspaceZoom { .. }
             | Self::VirtualDisplay(_)
             | Self::Terminal(_) => SessionLane::Control,
         }

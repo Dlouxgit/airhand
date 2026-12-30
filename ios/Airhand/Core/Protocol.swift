@@ -96,6 +96,11 @@ enum Commands {
     static func settings(_ sid: UInt32, _ q: Quality) -> JSON { var c = cmd("settings", sid); c["settings"] = q.json; return c }
     static func keyframe(_ sid: UInt32) -> JSON { cmd("keyframe", sid) }
     static func display(_ sid: UInt32, _ index: Int) -> JSON { var c = cmd("display", sid); c["index"] = index; return c }
+    static func application(_ sid: UInt32, _ id: Int?) -> JSON {
+        var c = cmd("application", sid)
+        if let id { c["window"] = id }
+        return c
+    }
     static func audio(_ sid: UInt32, _ on: Bool) -> JSON { var c = cmd("audio", sid); c["enabled"] = on; return c }
     static func hostMute(_ sid: UInt32, _ on: Bool) -> JSON { var c = cmd("hostMute", sid); c["on"] = on; return c }
     static func viewOnly(_ sid: UInt32, _ on: Bool) -> JSON { var c = cmd("viewOnly", sid); c["on"] = on; return c }
@@ -103,6 +108,17 @@ enum Commands {
     /// 打开 / 关闭对方的防窥模式（对方说过它的状态之后才有用，见 `RemoteSession.setPrivacy`）
     static func privacy(_ sid: UInt32, _ on: Bool) -> JSON { var c = cmd("privacy", sid); c["on"] = on; return c }
     static func extend(_ sid: UInt32, _ on: Bool) -> JSON { var c = cmd("extend", sid); c["on"] = on; return c }
+    static func followApps(_ sid: UInt32, _ size: ExtensionResolution) -> JSON {
+        var c = extend(sid, false)
+        c["followApps"] = [size.width, size.height]
+        return c
+    }
+    static func workspaceZoom(_ sid: UInt32, _ app: WorkspaceApp, _ zoom: Int) -> JSON {
+        var c = cmd("workspaceZoom", sid)
+        c["app"] = app.rawValue
+        c["zoom"] = zoom
+        return c
+    }
     static func orientExtension(_ sid: UInt32, _ landscape: Bool) -> JSON {
         var c = cmd("orientExtension", sid); c["landscape"] = landscape; return c
     }

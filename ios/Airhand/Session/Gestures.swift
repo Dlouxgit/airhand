@@ -34,6 +34,7 @@ final class Gestures {
 
     enum Mode { case trackpad, touch, passthrough, multitouch }
     var swipeToScroll = false
+    var panZoomedWorkspace = false
 
     struct P { var id: Int; var x: CGFloat; var y: CGFloat; var pt: CGPoint { CGPoint(x: x, y: y) } }
 
@@ -317,7 +318,7 @@ final class Gestures {
             if abs(span - twoStartSpan) > slop * 2.5 {
                 twoKind = 2; twoMoved = true
             } else if hypot(cx - twoStartCx, cy - twoStartCy) > slop {
-                twoKind = 1; twoMoved = true
+                twoKind = panZoomedWorkspace ? 3 : 1; twoMoved = true
             }
         }
         let dx = cx - twoLastCx, dy = cy - twoLastCy
@@ -331,6 +332,9 @@ final class Gestures {
             velY = 0.6 * velY + 0.4 * (dy / dt)
         case 2:
             if twoLastSpan > 0, span > 0 { out.zoom(span / twoLastSpan, CGPoint(x: cx, y: cy)) }
+            out.pan(dx, dy)
+        case 3:
+            // 放大后的工作区用双指平移，不向 Mac 发送滚轮，也不触发惯性滚动。
             out.pan(dx, dy)
         default: break
         }

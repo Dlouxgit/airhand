@@ -39,6 +39,12 @@ struct SessionMenu: View {
                         .disabled(locked || session.viewOnlyPending || session.phase != .live)
                     }
                     tiles
+                    if session.os == .mac, !session.viewOnly, session.extensionSize == nil,
+                       let state = session.extensionState, state != .unavailable {
+                        Toggle(isOn: $session.followApps) {
+                            Label(L.t("follow_apps"), systemImage: "macwindow")
+                        }
+                    }
                     if let size = session.extensionSize, size.width != size.height, session.extensionState == .on {
                         VStack(alignment: .leading, spacing: 8) {
                             if let target = size.workspace {

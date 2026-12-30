@@ -3,6 +3,15 @@
 #import <ApplicationServices/ApplicationServices.h>
 #include <unistd.h>
 
+int ah_workspace_frontmost(void) {
+    @autoreleasepool {
+        NSRunningApplication *front = NSWorkspace.sharedWorkspace.frontmostApplication;
+        if ([front.bundleIdentifier isEqualToString:@"com.openai.codex"]) return 1;
+        if ([front.bundleIdentifier isEqualToString:@"com.google.Chrome"]) return 2;
+        return 0;
+    }
+}
+
 static id attr(id element, CFStringRef name) {
     CFTypeRef value = NULL;
     if (!element || AXUIElementCopyAttributeValue((__bridge AXUIElementRef)element, name, &value)
@@ -118,7 +127,8 @@ void *ah_workspace_present(uint32_t display, int codex, uint32_t *minWidth, uint
         state.original = original;
         state.hidSidebar = codex && sidebar(window, YES);
         CGRect actual = CGRectZero;
-        for (int attempt = 0; attempt < 3; attempt++) {
+        // Chrome can adjust its frame again while moving between displays.
+        for (int attempt = 0; attempt < 8; attempt++) {
             place(window, target);
             usleep(100000);
             if (!frameOf(window, &actual)) return NULL;
@@ -132,6 +142,53 @@ void *ah_workspace_present(uint32_t display, int codex, uint32_t *minWidth, uint
         *minWidth = ceil(screen.width + MAX(0, actual.size.width - target.size.width));
         *minHeight = ceil(screen.height + MAX(0, actual.size.height - target.size.height));
         return NULL;
+    }
+}
+
+// Resize the borrowed window within the existing display. macOS keeps the same
+// display and input coordinates, and neither app's persistent zoom is touched.
+uint16_t ah_workspace_zoom(void *handle, uint32_t display, uint16_t zoom) {
+    @autoreleasepool {
+        AHWorkspace *state = (__bridge AHWorkspace *)handle;
+        CGRect screen = CGDisplayBounds(display), bounds = visibleArea(display);
+        CGRect before;
+        if (zoom < 1000 || zoom > 1500 || CGRectIsEmpty(bounds) ||
+            !frameOf(state.window, &before) || !CGRectIntersectsRect(screen, before) ||
+            [attr(state.window, CFSTR("AXFullScreen")) boolValue]) return 1000;
+
+        // Include the menu bar and any Dock above or left of the window. A wide
+        // minimum (especially Chrome) can constrain the requested scale.
+        CGFloat left = CGRectGetMinX(bounds) - CGRectGetMinX(screen);
+        CGFloat top = CGRectGetMinY(bounds) - CGRectGetMinY(screen);
+        CGRect target = bounds;
+        CGFloat scale = zoom / 1000.0;
+        for (int attempt = 0; attempt < 6; attempt++) {
+            target.size.width = floor((bounds.size.width + left) / scale) - left;
+            target.size.height = floor((bounds.size.height + top) / scale) - top;
+            if (CGRectIsEmpty(target)) break;
+            if (CGPointEqualToPoint(before.origin, target.origin)) {
+                AXValueRef size = AXValueCreate(kAXValueCGSizeType, &target.size);
+                AXUIElementSetAttributeValue((__bridge AXUIElementRef)state.window, kAXSizeAttribute, size);
+                CFRelease(size);
+            } else {
+                place(state.window, target);
+            }
+            usleep(120000);
+            CGRect actual;
+            if (!frameOf(state.window, &actual)) break;
+            before = actual;
+            // Wait for a pending accessibility animation before interpreting
+            // a larger frame as an application minimum.
+            if (!CGPointEqualToPoint(actual.origin, target.origin)) continue;
+            CGFloat right = CGRectGetMaxX(actual) - CGRectGetMinX(screen);
+            CGFloat bottom = CGRectGetMaxY(actual) - CGRectGetMinY(screen);
+            if (right <= 0 || bottom <= 0) break;
+            CGFloat fit = MIN((bounds.size.width + left) / right, (bounds.size.height + top) / bottom);
+            if (fit >= scale) return (uint16_t)floor(scale * 1000 + 0.0001);
+            scale = MAX(1.0, fit);
+        }
+        place(state.window, bounds);
+        return 1000;
     }
 }
 

@@ -58,7 +58,14 @@ final class RemoteSession {
     private(set) var hello: HostHello?
     private(set) var displays: [DisplayInfo] = []
     private(set) var currentDisplay = 0
+    private(set) var macApps: [RunningMacApp] = []
+    private(set) var macAppState = ""
+    var canSwitchApps: Bool { os == .mac && !viewOnly && extensionSize == nil && phase == .live }
     private(set) var extensionState: ExtensionState?
+    var followApps = true
+    private var followRequested = false
+    private(set) var autoWorkspace: WorkspaceApp?
+    private(set) var workspaceZoom: Int?
     private(set) var virtualDisplay: VirtualDisplayStatus?
     private(set) var extensionSize: ExtensionResolution?
     private(set) var extensionRotatable = false
@@ -265,6 +272,11 @@ final class RemoteSession {
                     self.hostMute = nil
                     self.privacyState = nil
                     self.extensionState = nil
+                    self.autoWorkspace = nil
+                    self.workspaceZoom = nil
+                    self.macApps = []
+                    self.macAppState = ""
+                    self.followRequested = false
                     self.virtualDisplay = nil
                     self.extensionRotatable = false
                     self.extensionShared = false
@@ -349,6 +361,8 @@ final class RemoteSession {
             // 防窥模式：对方在 Hello 之后重新说（要不要开着已经在握手里告诉它了）；手柄也是
             self.privacyState = nil
             self.extensionState = nil
+            self.autoWorkspace = nil
+            self.workspaceZoom = nil
             self.virtualDisplay = nil
             self.privacyDetail = nil
             self.gamepadState = nil
@@ -360,7 +374,10 @@ final class RemoteSession {
     }
 
     private func onHello() {
-        app?.devices.connected(code: code, name: grantName, os: grantOs, resume: resume ?? "", hostKey: hostKey)
+        main { [grantName, grantOs, resume, hostKey] in
+            self.app?.devices.connected(code: self.code, name: grantName, os: grantOs,
+                                        resume: resume ?? "", hostKey: hostKey)
+        }
         connectedOnce = true
         setPhase(.live)
     }
@@ -471,6 +488,14 @@ final class RemoteSession {
             let info = EncoderInfo(codec: Codec.fromWire(e.str("codec")) ?? .h264, name: e.str("name") ?? "", hardware: e.bool("hardware"),
                                    width: e.int("width") ?? 0, height: e.int("height") ?? 0)
             main { self.encoder = info }
+        case "applications":
+            let state = e.str("state") ?? "failed"
+            let apps = (e.arr("windows") as? [JSON] ?? []).compactMap(RunningMacApp.init)
+            main {
+                guard self.canSwitchApps else { return }
+                self.macApps = apps
+                self.macAppState = state
+            }
         case "displays":
             let list = DisplayInfo.parseList(e.arr("displays"))
             let cur = e.int("current") ?? 0
@@ -534,10 +559,33 @@ final class RemoteSession {
             main { if !self.viewOnly { self.virtualDisplay = status } }
         case "extension":
             let state = ExtensionState.fromWire(e.str("state"))
+            let workspace = e.str("workspace").flatMap(WorkspaceApp.init(rawValue:))
+            let scale = e.int("zoom").flatMap { (1000...1500).contains($0) ? $0 : nil }
             let wide = e["landscape"] as? Bool
             let shared = e.bool("shared")
-            main {
-                guard let size = self.extensionSize else { return }
+            main { [hostKey] in
+                let previous = self.autoWorkspace ?? self.extensionSize?.workspace
+                let target = self.extensionSize?.workspace ?? workspace
+                let starting = self.workspaceZoom == nil || previous != target
+                self.workspaceZoom = state == .on && !self.viewOnly && target != nil ? scale : nil
+                if let app = target, let applied = self.workspaceZoom, let devices = self.app?.devices {
+                    // 新窗口首先报告默认倍率，不能用它覆盖上次保存的值。
+                    if starting {
+                        if let saved = devices.workspaceZoom(for: app, hostKey: hostKey), saved != applied {
+                            self.command { Commands.workspaceZoom($0, app, saved) }
+                        }
+                    } else {
+                        devices.saveWorkspaceZoom(applied, for: app, hostKey: hostKey)
+                    }
+                }
+                guard let size = self.extensionSize else {
+                    if self.os == .mac && !self.viewOnly {
+                        self.extensionState = state
+                        // Earlier auto-fit hosts only supported Codex and did not send a name.
+                        self.autoWorkspace = state == .on && self.followRequested ? (workspace ?? .codex) : nil
+                    }
+                    return
+                }
                 self.extensionState = state
                 self.extensionShared = shared
                 self.extensionRotatable = wide != nil && !shared
@@ -713,6 +761,13 @@ final class RemoteSession {
         command { Commands.virtualDisplay($0, size, scale) }
     }
 
+    func resizeWorkspace(to value: Int) {
+        guard let app = autoWorkspace ?? extensionSize?.workspace,
+              let applied = workspaceZoom, phase == .live, !viewOnly, extensionState == .on,
+              (1000...1500).contains(value), value != applied else { return }
+        command { Commands.workspaceZoom($0, app, value) }
+    }
+
     func orientExtension(_ wide: Bool) {
         guard phase == .live, extensionRotatable, extensionState == .on,
               let size = extensionSize, size.landscape != wide else { return }
@@ -722,6 +777,31 @@ final class RemoteSession {
     func selectDisplay(_ index: Int) {
         guard extensionSize == nil else { return }
         command { Commands.display($0, index) }
+    }
+
+    func requestMacApps(selecting id: Int? = nil) {
+        guard canSwitchApps else { return }
+        macAppState = "waiting"
+        command { Commands.application($0, id) }
+    }
+
+    /// 等到普通 Mac 桌面完成握手、报告扩展屏能力后再启用。独立扩展会话不参与。
+    func syncAppFollow(safeSize: CGSize, phone: Bool) {
+        guard phase == .live, !viewOnly, extensionSize == nil, os == .mac,
+              let state = extensionState, safeSize.width > 0, safeSize.height > 0 else { return }
+        if !followApps && followRequested {
+            followRequested = false
+            autoWorkspace = nil
+            workspaceZoom = nil
+            command { Commands.extend($0, false) }
+        } else if followApps && !followRequested && state == .off {
+            let area = phone ? CGSize(width: min(safeSize.width, safeSize.height),
+                                      height: max(safeSize.width, safeSize.height)) : safeSize
+            let size = WorkspaceApp.codex.resolution(safeSize: area)
+            guard size.valid else { return }
+            followRequested = true
+            command { Commands.followApps($0, size) }
+        }
     }
 
     func setViewOnly(_ on: Bool) {
@@ -736,6 +816,12 @@ final class RemoteSession {
     private func applyViewOnly(_ on: Bool) {
         requestedViewOnly = on
         guard on else { return }
+        macApps = []
+        macAppState = ""
+        followRequested = false
+        extensionState = nil
+        autoWorkspace = nil
+        workspaceZoom = nil
         sender.clear()
         mouseLock = false
         stopMic()

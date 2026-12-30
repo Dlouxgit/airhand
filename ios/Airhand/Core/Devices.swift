@@ -14,6 +14,8 @@ struct SavedDevice: Codable, Equatable, Identifiable {
     var resume: String = ""
     /// 对方的端到端加密公钥（64 位十六进制）：之后只认它
     var hostKey: String? = nil
+    /// 按应用记录这台 Mac 确认过的缩放千分比。旧设备记录没有此字段。
+    var workspaceZoom: [String: Int]? = nil
 
     var id: String { code }
     var title: String { !alias.isEmpty ? alias : (!name.isEmpty ? name : Code.format(code)) }
@@ -23,9 +25,10 @@ struct SavedDevice: Codable, Equatable, Identifiable {
 @Observable
 final class DeviceStore {
     private(set) var list: [SavedDevice] = []
-    private let file = "devices.json"
+    private let file: String
 
-    init() {
+    init(file: String = "devices.json") {
+        self.file = file
         list = SharedStore.read(file, as: [SavedDevice].self) ?? []
         sort()
     }
@@ -38,11 +41,36 @@ final class DeviceStore {
         if !name.isEmpty { d.name = name }
         if !os.isEmpty { d.hostOs = os }
         if !resume.isEmpty { d.resume = resume }
-        if let hostKey, !hostKey.isEmpty { d.hostKey = hostKey }
+        if let hostKey, !hostKey.isEmpty {
+            // 控制码可能变更或被另一台设备复用，缩放偏好只跟随已确认的设备身份。
+            d.workspaceZoom = list.first { $0.hostKey == hostKey }?.workspaceZoom
+            d.hostKey = hostKey
+        }
         d.lastConnected = Date().timeIntervalSince1970
         list.removeAll { $0.code == code }
         list.append(d)
         save()
+    }
+
+    func workspaceZoom(for app: WorkspaceApp, hostKey: String?) -> Int? {
+        guard let hostKey, !hostKey.isEmpty,
+              let value = list.first(where: { $0.hostKey == hostKey })?.workspaceZoom?[app.rawValue],
+              (1000...1500).contains(value) else { return nil }
+        return value
+    }
+
+    func saveWorkspaceZoom(_ value: Int, for app: WorkspaceApp, hostKey: String?) {
+        guard let hostKey, !hostKey.isEmpty, (1000...1500).contains(value) else { return }
+        var changed = false
+        for i in list.indices where list[i].hostKey == hostKey {
+            var scales = list[i].workspaceZoom ?? [:]
+            let saved = value == 1000 ? nil : value
+            guard scales[app.rawValue] != saved else { continue }
+            scales[app.rawValue] = saved
+            list[i].workspaceZoom = scales.isEmpty ? nil : scales
+            changed = true
+        }
+        if changed { save() }
     }
 
     func rename(_ code: String, to alias: String) {

@@ -266,6 +266,13 @@ pub enum Command {
     Extend {
         sid: u32,
         on: bool,
+        #[serde(default)]
+        follow_apps: Option<(u32, u32)>,
+    },
+    WorkspaceZoom {
+        sid: u32,
+        app: airhand_proto::handshake::WorkspaceApp,
+        zoom: u16,
     },
     OrientExtension {
         sid: u32,
@@ -365,6 +372,7 @@ impl Command {
             | Command::Privacy { sid, .. }
             | Command::Extend { sid, .. }
             | Command::OrientExtension { sid, .. }
+            | Command::WorkspaceZoom { sid, .. }
             | Command::VirtualDisplay { sid, .. }
             | Command::Clipboard { sid, .. }
             | Command::ClipboardSync { sid, .. }
@@ -849,7 +857,14 @@ impl ControllerService {
                 return s.tx.send(ControllerMsg::ViewOnly { on });
             }
             Command::Privacy { sid, on } => (sid, ControllerMsg::Privacy { on }),
-            Command::Extend { sid, on } => (sid, ControllerMsg::Extend { on }),
+            Command::Extend {
+                sid,
+                on,
+                follow_apps,
+            } => (sid, ControllerMsg::Extend { on, follow_apps }),
+            Command::WorkspaceZoom { sid, app, zoom } => {
+                (sid, ControllerMsg::WorkspaceZoom { app, zoom })
+            }
             Command::OrientExtension { sid, landscape } => {
                 (sid, ControllerMsg::OrientExtension { landscape })
             }

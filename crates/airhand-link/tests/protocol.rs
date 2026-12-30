@@ -160,7 +160,11 @@ fn commands() -> Vec<(Value, Command)> {
         ),
         (
             json!({ "cmd": "extend", "sid": 3, "on": true }),
-            Command::Extend { sid: 3, on: true },
+            Command::Extend {
+                sid: 3,
+                on: true,
+                follow_apps: None,
+            },
         ),
         (
             json!({ "cmd": "orientExtension", "sid": 3, "landscape": false }),
@@ -496,6 +500,17 @@ fn json_shapes_roundtrip() {
         Command::Settings {
             sid: 3,
             settings: opts.settings
+        }
+    );
+    assert_eq!(
+        serde_json::from_value::<Command>(
+            json!({"cmd":"workspaceZoom","sid":3,"app":"chrome","zoom":1100})
+        )
+        .unwrap(),
+        Command::WorkspaceZoom {
+            sid: 3,
+            app: airhand_proto::handshake::WorkspaceApp::Chrome,
+            zoom: 1100,
         }
     );
     // 认不出的命令是错误（界面会收到 failed）

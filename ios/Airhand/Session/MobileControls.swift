@@ -1,5 +1,17 @@
 import UIKit
 
+enum WorkspaceZoomAction {
+    case enlarge, reduce, fit
+
+    func scale(from current: Int) -> Int {
+        switch self {
+        case .enlarge: min(1500, (current / 100 + 1) * 100)
+        case .reduce: max(1000, (current - 1) / 100 * 100)
+        case .fit: 1000
+        }
+    }
+}
+
 /// Only the controls intercept touches. The rest of the overlay is still a trackpad.
 final class MobileControlsView: UIView {
     var mouseButton: (String, Bool) -> Void = { _, _ in }
@@ -7,6 +19,8 @@ final class MobileControlsView: UIView {
     var wheel: (Int) -> Void = { _ in }
     var keyboard: () -> Void = {}
     var menu: () -> Void = {}
+    var applications: () -> Void = {}
+    var zoomWorkspace: (WorkspaceZoomAction) -> Void = { _ in }
 
     private let left = MouseControlButton("left")
     private let right = MouseControlButton("right")
@@ -14,6 +28,8 @@ final class MobileControlsView: UIView {
     private let scrollControl = ScrollControlView()
     private let keyboardButton = UIButton(type: .system)
     private let menuButton = UIButton(type: .system)
+    private let appsButton = UIButton(type: .system)
+    private let zoomButton = UIButton(type: .system)
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -26,6 +42,21 @@ final class MobileControlsView: UIView {
         addSubview(scrollControl)
         configure(keyboardButton, icon: "keyboard", title: L.t("menu_keyboard"))
         configure(menuButton, icon: "switch.2", title: L.t("mobile_actions"))
+        configure(appsButton, icon: "square.grid.2x2", title: L.t("running_apps"))
+        configure(zoomButton, icon: "plus.magnifyingglass", title: L.t("workspace_zoom"))
+        appsButton.addAction(UIAction { [weak self] _ in self?.applications() }, for: .touchUpInside)
+        zoomButton.showsMenuAsPrimaryAction = true
+        let actions: [(String, String, WorkspaceZoomAction)] = [
+            ("zoom_in", "plus.magnifyingglass", .enlarge),
+            ("zoom_out", "minus.magnifyingglass", .reduce),
+            ("zoom_reset", "arrow.counterclockwise", .fit)
+        ]
+        zoomButton.menu = UIMenu(title: L.t("workspace_zoom_hint"), children: actions.map { item in
+            UIAction(title: L.t(item.0), image: UIImage(systemName: item.1),
+                     attributes: .keepsMenuPresented) { [weak self] _ in
+                self?.zoomWorkspace(item.2)
+            }
+        })
         keyboardButton.addTarget(self, action: #selector(showKeyboard), for: .touchUpInside)
         menuButton.addTarget(self, action: #selector(showMenu), for: .touchUpInside)
     }
@@ -62,7 +93,8 @@ final class MobileControlsView: UIView {
         menu()
     }
 
-    func layoutIn(_ area: CGRect, insets: UIEdgeInsets, workspace: Bool = false) {
+    func layoutIn(_ area: CGRect, insets: UIEdgeInsets, workspace: Bool = false,
+                  apps: Bool = false, reflow: Bool = false) {
         frame = area
         let safe = bounds.inset(by: insets)
         let landscape = safe.width > safe.height
@@ -80,13 +112,17 @@ final class MobileControlsView: UIView {
         place(right, pairCenter + spread, keyY, 52, 52)
         place(middle, wheelX - 50, wheelY, 52, 52)
         place(scrollControl, wheelX, wheelY, 48, 106)
-        if workspace && left.isHidden {
-            let h = WorkspaceApp.controlsHeight
-            place(keyboardButton, safe.midX - safe.width / 4, safe.maxY - h / 2, safe.width / 2, h)
-            place(menuButton, safe.midX + safe.width / 4, safe.maxY - h / 2, safe.width / 2, h)
-        } else {
-            place(keyboardButton, landscape ? safe.maxX - 110 : safe.midX - safe.width / 4, bottom - 26, 64, 52)
-            place(menuButton, landscape ? safe.maxX - 40 : safe.midX + safe.width / 4, bottom - 26, 64, 52)
+        appsButton.isHidden = !apps
+        zoomButton.isHidden = !workspace || !reflow
+        let buttons = [appsButton, zoomButton, keyboardButton, menuButton].filter { !$0.isHidden }
+        let full = workspace && left.isHidden
+        let n = CGFloat(buttons.count)
+        let stride = landscape && !full ? min(70, (safe.width - 150) / n) : safe.width / n
+        let width = full ? stride : min(64, stride - 4)
+        for (index, button) in buttons.enumerated() {
+            let x = safe.maxX - stride * (n - CGFloat(index) - 0.5)
+            let h: CGFloat = full ? WorkspaceApp.controlsHeight : 52
+            place(button, x, (full ? safe.maxY : bottom) - h / 2, width, h)
         }
     }
 

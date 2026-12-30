@@ -250,7 +250,9 @@ pub enum RoutePolicy {
 }
 
 /// 只能选择白名单中已打开的应用，不接受任意路径或启动参数。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode, serde::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Encode, Decode, serde::Serialize, serde::Deserialize,
+)]
 #[cbor(index_only)]
 #[serde(rename_all = "camelCase")]
 pub enum WorkspaceApp {

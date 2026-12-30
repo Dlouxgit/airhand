@@ -27,7 +27,15 @@ The UI follows the system language (Chinese / English), dark theme.
 
 ### Using Codex or Chrome on a Mac from iPhone or iPad
 
-Both ends need workspace support. Grant Airhand Screen Recording and Accessibility on the Mac, open the window you want and exit full screen. Close extra Codex panes if needed. On the iPhone or iPad, select **Extend display → Codex** or **Chrome**, then select a saved Mac or enter its control code. Select **Display only** for a regular second display.
+Both ends need workspace support. Grant Airhand Screen Recording and Accessibility on the Mac, open the window you want and exit full screen. Close extra Codex panes if needed.
+
+In a regular **Remote desktop** session, bringing Codex or Google Chrome to the front automatically fits its window and switches the iPhone to portrait. Switch to another app or turn off **Auto-fit Codex and Chrome** in the session menu to return to the desktop. This setting lasts for the session. The regular desktop remains available if fitting fails. This mode shares the regular desktop.
+
+Tap **Apps** to search running Mac apps. Tap a pin to keep an app at the top or tap the app to switch to it. Pins stay on this iPhone or iPad.
+
+In Codex or Chrome, pinch or tap **Zoom** to enlarge, reduce or reset the view. Airhand resizes the remote window so text can reflow. Chrome tabs and the address bar scale with the page. Zoom is limited by the app’s minimum window dimensions and capped at 150%. Fixed-width pages, code blocks and tables may still scroll horizontally. This iPhone or iPad remembers the applied zoom separately for Codex and Chrome on each Mac and restores it when you reconnect. Choose **Reset zoom** to clear the current app’s preference. Zoom settings on the Mac stay unchanged.
+
+To share only the extended display, select **Extend display → Codex** or **Chrome** on the iPhone or iPad, then select a saved Mac or enter its control code. Select **Display only** for a regular second display.
 
 Airhand moves the current app window to a dedicated Retina display sized for the available space. Tap to click, swipe vertically to scroll, or hold and drag to select. Opening the keyboard keeps the same reading scale, aligned to the composer at the bottom in Codex or the address bar at the top in Chrome.
 

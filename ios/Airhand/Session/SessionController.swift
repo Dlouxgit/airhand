@@ -263,6 +263,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
     let app: AppModel
     let session: RemoteSession
     private let canvas = SessionCanvas()
+    private let videoViewport = UIView()
     private let video = VideoView()
     private let cursorLayer = CALayer()
     private let gestures = Gestures(slop: 8)
@@ -282,6 +283,10 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
 
     private var zoom: CGFloat = 1
     private var wasExtending = false
+    private var lastWorkspace: WorkspaceApp?
+    private var appliedZoom: Int?
+    private var pinchScale: CGFloat = 1
+    private var lastPinch: TimeInterval = 0
     private var offset: CGPoint = .zero
     private var keyboardHeight: CGFloat = 0
     /// 刚才系统键盘（连上面那排特殊键）有多高：快捷键面板和它一样高，换的时候画面不跳
@@ -359,7 +364,10 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.addSubview(video)
+        videoViewport.isUserInteractionEnabled = false
+        videoViewport.clipsToBounds = true
+        view.addSubview(videoViewport)
+        videoViewport.addSubview(video)
         cursorLayer.zPosition = 10
         cursorLayer.isHidden = true
         cursorLayer.magnificationFilter = .nearest
@@ -429,6 +437,13 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         }
         mobileControls.keyboard = { [weak self] in self?.setKeyboard(true) }
         mobileControls.menu = { [weak self] in self?.openMenu() }
+        mobileControls.applications = { [weak self] in self?.openApps() }
+        mobileControls.zoomWorkspace = { [weak self] action in
+            guard let self, let scale = self.session.workspaceZoom else { return }
+            self.gestures.stopFling()
+            self.session.resizeWorkspace(to: action.scale(from: scale))
+            self.haptic()
+        }
         mobileControls.isHidden = true
         view.addSubview(mobileControls)
 
@@ -609,7 +624,19 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         _ = session.mouseLock
         _ = session.hello
         let extending = session.extensionState == .on
-        if extending && !wasExtending { fitScreen() }
+        _ = session.followApps
+        let target = extending ? workspaceApp : nil
+        let scale = session.workspaceZoom
+        if extending != wasExtending || target != lastWorkspace || scale != appliedZoom {
+            if extending != wasExtending || target != lastWorkspace {
+                gestures.cancel()
+                activeTouches.removeAll()
+                lastPinch = 0
+            }
+            lastWorkspace = target
+            appliedZoom = scale
+            fitScreen()
+        }
         wasExtending = extending
         if session.viewOnly != wasViewOnly {
             wasViewOnly = session.viewOnly
@@ -638,14 +665,17 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         if l?.usesPad != true { gamepads?.screen(nil) }
     }
 
-    private var workspace: Bool { session.extensionSize?.workspace != nil }
+    private var workspaceApp: WorkspaceApp? {
+        session.autoWorkspace ?? session.extensionSize?.workspace
+    }
+    private var workspace: Bool { workspaceApp != nil }
 
     private func updateOverlay() {
         let ready = session.phase == .live && ui.frameState == .live
         let hide = ready && (session.extensionSize == nil || session.extensionState == .on)
         video.isHidden = !session.phase.isActive
         overlayHost.view.isHidden = hide
-        let showControls = hide && (workspace || (UIDevice.current.userInterfaceIdiom == .phone && session.extensionState != .on))
+        let showControls = hide && (workspace || session.canSwitchApps || (UIDevice.current.userInterfaceIdiom == .phone && session.extensionState != .on))
             && !session.os.isPhone && !keyField.isFirstResponder && keyboardHeight == 0 && !session.viewOnly
         if !showControls { mobileControls.releaseMouseButtons() }
         mobileControls.isHidden = !showControls
@@ -659,7 +689,8 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         followDisplayOrientation()
         let b = view.bounds
         overlayHost.view.frame = b
-        mobileControls.layoutIn(b, insets: view.safeAreaInsets, workspace: workspace)
+        mobileControls.layoutIn(b, insets: view.safeAreaInsets, workspace: workspace,
+                                apps: session.canSwitchApps, reflow: appliedZoom != nil)
         game.frame = availableRect()
         game.setNeedsLayout()
         var menuArea = b.inset(by: view.safeAreaInsets)
@@ -700,7 +731,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
     private func fittedRect() -> CGRect {
         let avail = availableRect()
         guard let vs = session.videoSize, vs.width > 0, vs.height > 0 else { return avail }
-        if let target = session.extensionSize?.workspace, keyboardHeight > 0 {
+        if let target = workspaceApp, keyboardHeight > 0 {
             return target.keyboardFrame(video: vs, safe: view.bounds.inset(by: view.safeAreaInsets), available: avail)
         }
         let s = min(avail.width / vs.width, avail.height / vs.height)
@@ -711,6 +742,11 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
     /// 画面现在显示在哪里（放大、移动之后）
     private var contentRect: CGRect {
         let fit = fittedRect()
+        if let appliedZoom {
+            // The Mac resized the window at the top left. Video and pointer
+            // coordinates still refer to the whole display.
+            return WorkspaceApp.videoFrame(fit: fit.offsetBy(dx: offset.x, dy: offset.y), zoom: appliedZoom)
+        }
         let size = CGSize(width: fit.width * zoom, height: fit.height * zoom)
         return CGRect(x: fit.midX - size.width / 2 + offset.x, y: fit.midY - size.height / 2 + offset.y, width: size.width, height: size.height)
     }
@@ -732,9 +768,15 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
 
     private func layoutVideo() {
         clampOffset()
+        var viewport = workspace ? availableRect() : view.bounds
+        if appliedZoom != nil {
+            let region = viewport.intersection(fittedRect().offsetBy(dx: offset.x, dy: offset.y))
+            viewport = region.isNull ? .zero : region
+        }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        video.frame = contentRect.integral
+        videoViewport.frame = viewport
+        video.frame = contentRect.offsetBy(dx: -viewport.minX, dy: -viewport.minY).integral
         CATransaction.commit()
         updateCursorLayer()
     }
@@ -743,6 +785,10 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
 
     /// 应用工作区跟随 iPad 分屏窗口，普通扩展屏跟随实际屏幕方向。
     private func followDisplayOrientation() {
+        if onScreen, view.window != nil {
+            session.syncAppFollow(safeSize: view.safeAreaLayoutGuide.layoutFrame.size,
+                                    phone: UIDevice.current.userInterfaceIdiom == .phone)
+        }
         if onScreen, session.phase == .live, let display = session.virtualDisplay, display.size.follow,
            display.editable, let screen = view.window?.screen {
             var local = ExtensionResolution.localScreen(screen)
@@ -772,6 +818,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
 
     private func updateOrientation() {
         guard !isBeingDismissed, UIDevice.current.userInterfaceIdiom == .phone else { return }
+        if session.autoWorkspace != nil { apply(true); return }
         let follow = session.virtualDisplay.flatMap { $0.size.follow && $0.state != "shared" ? $0.size : nil }
         if followingVirtual != (follow != nil) {
             followingVirtual = follow != nil
@@ -1043,6 +1090,15 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
     func wheel(_ dx: Int, _ dy: Int) { session.input([Input.wheel(dx, dy)]) }
 
     func zoom(_ factor: CGFloat, _ focus: CGPoint) {
+        if let appliedZoom {
+            let now = CACurrentMediaTime()
+            if now - lastPinch > 0.35 { pinchScale = CGFloat(appliedZoom) }
+            lastPinch = now
+            pinchScale = min(1500, max(1000, pinchScale * factor))
+            let step = Int((pinchScale / 100).rounded()) * 100
+            if step != appliedZoom { session.resizeWorkspace(to: step) }
+            return
+        }
         let old = zoom
         zoom = min(max(zoom * factor, 1), 6)
         let f = zoom / old
@@ -1076,9 +1132,10 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
     }
 
     private func zoomChanged() {
+        gestures.panZoomedWorkspace = workspace && zoom > 1
         let r = contentRect
         let s = view.window?.screen.scale ?? UIScreen.main.scale
-        session.setZoom(zoom > 1.05, shown: CGSize(width: r.width * s, height: r.height * s))
+        session.setZoom(zoom > 1.05 || (appliedZoom ?? 1000) > 1050, shown: CGSize(width: r.width * s, height: r.height * s))
     }
 
     func fitScreen() {
@@ -1208,7 +1265,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
 
     /// 外接键盘：按物理键发（游戏要按下 / 松开）；长按 Esc 放开锁定的鼠标
     private func hardwareKeys(_ presses: Set<UIPress>, _ down: Bool) -> Bool {
-        guard session.phase == .live, !session.viewOnly else { return false }
+        guard presentedViewController == nil, session.phase == .live, !session.viewOnly else { return false }
         var handled = false
         for p in presses {
             guard let key = p.key, let code = KeyMap.code(hid: key.keyCode.rawValue) else { continue }
@@ -1344,6 +1401,15 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
 
     // ───────────────────────────── 菜单 ─────────────────────────────
 
+    private func openApps() {
+        guard session.canSwitchApps, presentedViewController == nil else { return }
+        game.releaseAll()
+        releaseKeys()
+        session.requestMacApps()
+        let sheet = MacAppLibrary(session: session) { [weak self] in self?.dismissThen() }
+        presentSheet(sheet)
+    }
+
     private func openMenu() {
         game.releaseAll()
         releaseKeys()
@@ -1351,7 +1417,10 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         let menu = SessionMenu(app: app, session: session, ui: ui, actions: SessionMenuActions(
             closeMenu: { [weak self] in self?.dismissThen() },
             keyboard: { [weak self] in self?.dismissThen { self?.setKeyboard(true) } },
-            fit: { [weak self] in self?.dismissThen { self?.fitScreen() } },
+            fit: { [weak self] in self?.dismissThen {
+                self?.session.resizeWorkspace(to: 1000)
+                self?.fitScreen()
+            } },
             rotate: UIDevice.current.userInterfaceIdiom == .phone ? { [weak self] in self?.dismissThen { self?.rotate() } } : nil,
             files: { [weak self] in self?.dismissThen { self?.pickFiles() } },
             mode: { [weak self] m in self?.setMode(m) },
@@ -1360,7 +1429,11 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
             disconnect: { [weak self] in self?.dismissThen { self?.close() } },
             minimize: { [weak self] in self?.dismissThen { self?.app.showingSession = false } }
         ))
-        let host = UIHostingController(rootView: menu)
+        presentSheet(menu)
+    }
+
+    private func presentSheet<Content: View>(_ content: Content) {
+        let host = UIHostingController(rootView: content)
         host.view.backgroundColor = UIColor(Theme.bg)
         host.overrideUserInterfaceStyle = .dark
         if let sheet = host.sheetPresentationController {
