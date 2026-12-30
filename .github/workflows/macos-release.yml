@@ -4,6 +4,7 @@ on:
   push:
     tags:
       - "v0.4.8-rc.2"
+      - "v0.4.8-rc.3"
 
 permissions:
   contents: write
@@ -64,6 +65,8 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           cat > notes.md <<'EOF'
+          Mac 远程桌面支持按设备记住系统快捷键透传设置。长按 Esc 一秒可切换透传，画面会显示进度和结果。按 Shift + Esc 逐屏切换，支持多路画面时最后显示全部屏幕。
+
           Apple 芯片 Mac 安装包。安装后请在 Airhand 设置中填写自己的中继服务器；安装包不含私人中继地址或密钥。
 
           Apple silicon Mac installer. Configure your own relay server after installation.
