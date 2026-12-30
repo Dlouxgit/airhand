@@ -48,6 +48,17 @@ test("鼠标模式按设备记住：连上时记下、换了就更新，这次�
   assert.equal(patchDevice(list, seen("111111"), { mouse: "game" }), list);
 });
 
+test("Mac 透传偏好按服务器和控制码隔离，连接其它模式不清除，关闭后重连仍关闭", () => {
+  const a = seen("482913");
+  const b = { ...a, server: "b:4433" };
+  let list = remember(remember([], a, 1), b, 2);
+  list = patchDevice(list, a, { macShortcuts: true });
+  list = remember(list, { ...a, quality: null }, 3);
+  assert.deepEqual(list.map(d => d.macShortcuts), [true, false]);
+  list = patchDevice(list, a, { macShortcuts: false });
+  assert.equal(remember(list, a, 4)[0].macShortcuts, false);
+});
+
 test("Ctrl / Command 互换只记在选中的设备，重连保留，也能关掉", () => {
   let list = remember([], seen("482913"), 1);
   list = remember(list, seen("731205"), 2);

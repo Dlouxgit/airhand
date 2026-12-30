@@ -2393,6 +2393,7 @@ mod tests {
             quality: None,
             mouse: None,
             swap_ctrl_command: false,
+            mac_shortcuts: false,
             host_key: None,
         }
     }

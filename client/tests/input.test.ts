@@ -87,6 +87,39 @@ test("Mac 控制端按本地 Command 清理漏报的 keyup，不跟随远端映�
   input.dispose();
 });
 
+test("Mac Shift+Esc 只切换一次，单屏和旧组合键正常放行", async () => {
+  const { canvas, fire } = fakeCanvas();
+  const sent: string[] = [];
+  const local: string[] = [];
+  const input = new RemoteInput(canvas, () => true, events => {
+    for (const e of events) if (e.type === "key") sent.push(e.code + (e.down ? "+" : "-"));
+  });
+  let multi = true;
+  input.onMacEscHold = () => assert.fail("切屏时不应出现透传进度条");
+  input.onMacAction = action => {
+    if (!multi) return false;
+    local.push(action);
+    return true;
+  };
+  const shiftEsc = { code: "Escape", shiftKey: true };
+  fire("keydown", shiftEsc); // 不可操作时
+  input.interactive = true;
+  fire("keydown", shiftEsc);
+  fire("keydown", { ...shiftEsc, repeat: true });
+  fire("keyup", shiftEsc);
+  multi = false;
+  fire("keydown", shiftEsc);
+  fire("keyup", shiftEsc);
+  for (const code of ["KeyK", "KeyD"]) {
+    fire("keydown", { code, ctrlKey: true, altKey: true });
+    fire("keyup", { code });
+  }
+  await Promise.resolve();
+  assert.deepEqual(local, ["nextDisplay"]);
+  assert.deepEqual(sent, ["Escape+", "Escape-", "KeyK+", "KeyK-", "KeyD+", "KeyD-"]);
+  input.dispose();
+});
+
 const LOCK_SHORTCUT = { code: "KeyM", ctrlKey: true, altKey: true, shiftKey: true, metaKey: false, repeat: false };
 const ESC = { code: "Escape", repeat: false };
 

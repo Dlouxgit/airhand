@@ -36,6 +36,7 @@
 //   Windows 窗口模式下还会放开系统快捷键（见 keyboard-lock.ts）。
 // 放开之后：自动模式到下一次点击之前不再自动锁定，游戏模式点一下画面重新锁定。
 //
+// Mac 远程桌面：普通模式下单独按 Esc 等松开再发；长按切换透传，Shift+Esc 轮换显示器。
 // Ctrl+Alt+Shift+M：进入 / 退出游戏模式（退出时回到之前的自动或桌面模式）。
 //
 // 同时看对方的好几个显示器（多屏）时，画面是几个 canvas 拼在一起的：事件挂在包着它们的元素上，绝对坐标是指针所在
@@ -158,6 +159,8 @@ export class RemoteInput {
   private frac = { x: 0, y: 0 };
   /** 锁定时按下了 Esc、还没松开：不发它的自动重复 */
   private escHeld = false;
+  /** Mac 单独按 Esc，等松开时区分轻击和长按。 */
+  private deferredEsc = false;
   /** 按住 Esc 够久就解除锁定的定时器 */
   private escTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -283,6 +286,24 @@ export class RemoteInput {
     this.onReleaseAll?.();
   }
   focus() { this.canvas.focus({ preventScroll: true }); }
+
+  /** 原生层只接管主键，修饰键通常已由 WebView 发出。只补齐和松开缺少的修饰键。 */
+  macShortcut(key: "Space" | "Tab" | "KeyD", shift: boolean) {
+    if (!this._interactive || !this.connected()) return;
+    if (!this.pressed.size) this.swapForChord = this.shouldSwapCtrlCommand?.() ?? false;
+    const keys: string[] = [];
+    if (!this.pressed.has("MetaLeft") && !this.pressed.has("MetaRight")) keys.push(this.outgoingCode("MetaLeft"));
+    if (shift && !this.pressed.has("ShiftLeft") && !this.pressed.has("ShiftRight")) keys.push("ShiftLeft");
+    keys.push(key);
+    const events: InputEvent[] = [];
+    for (const code of keys) events.push({ type: "key", code, down: true });
+    for (const code of keys.reverse()) events.push({ type: "key", code, down: false });
+    this.enqueue(events, true);
+  }
+
+  onMacAction?: (action: "toggle" | "nextDisplay") => boolean;
+  /** 仅单独长按 Esc 切换透传时通知当前画面。0 表示计时结束或取消。 */
+  onMacEscHold?: (durationMs: number) => void;
   /**
    * 画面在指针下面移动了（原始大小时的滚屏方式，见 scroll-style.ts）：指着的地方变了，按指针现在的位置再发一次。
    * `at`：指针现在在哪（被推回去了），不给就是没动
@@ -375,12 +396,19 @@ export class RemoteInput {
     this.onModeChange?.();
   }
 
-  /** 锁定时按下了 Esc：开始计时，按住够久就解除 */
-  private holdEsc() {
+  /** Mac 透传和原有的鼠标 / 键盘锁共用长按计时。 */
+  private holdEsc(defer = false) {
     this.cancelEscHold();
     this.escHeld = true;
+    this.deferredEsc = defer;
+    if (defer) this.onMacEscHold?.(ESC_HOLD_MS);
     this.escTimer = setTimeout(() => {
       this.escTimer = undefined;
+      if (this.deferredEsc) {
+        this.onMacEscHold?.(0);
+        this.onMacAction?.("toggle");
+        return;
+      }
       // 这期间可能已经解除了（例如游戏打开菜单，光标出现了）
       if (this.relative) this.release();
       const page = this.doc && pageFullscreen(this.doc);
@@ -391,7 +419,9 @@ export class RemoteInput {
     }, ESC_HOLD_MS);
   }
   private cancelEscHold() {
+    if (this.deferredEsc && this.escTimer !== undefined) this.onMacEscHold?.(0);
     this.escHeld = false;
+    this.deferredEsc = false;
     clearTimeout(this.escTimer);
     this.escTimer = undefined;
   }
@@ -524,7 +554,7 @@ export class RemoteInput {
       // 切到别的程序或系统收回键盘锁时，画面元素不一定收到 blur / keyup。
       const releaseHeld = () => {
         this.cursor.leave();
-        if (!this.pressed.size && !this.buttons && !this.swallowed.size) return;
+        if (!this.escHeld && !this.pressed.size && !this.buttons && !this.swallowed.size) return;
         this.releaseAll();
       };
       doc.defaultView?.addEventListener("blur", releaseHeld, { signal });
@@ -595,6 +625,12 @@ export class RemoteInput {
       e.stopPropagation();
       const code = physicalCode(e);
       if (!code) return;
+      // 下一键先于 Esc 松开时，按实际顺序交给对方，取消这次长按。
+      if (this.deferredEsc && this.escTimer !== undefined && code !== "Escape") {
+        this.cancelEscHold();
+        this.pressed.add("Escape");
+        this.enqueue([{ type: "key", code: "Escape", down: true }], true);
+      }
       if (!this.pressed.size) this.swapForChord = this.shouldSwapCtrlCommand?.() ?? false;
       if (paste) {
         this.pressed.add(code);
@@ -605,6 +641,20 @@ export class RemoteInput {
         if (!e.repeat) this.toggleGame();
         this.swallowed.add(code);
         return;
+      }
+      if (code === "Escape" && this.onMacAction) {
+        if (e.repeat || this.deferredEsc || this.swallowed.has(code)) return;
+        if (!e.ctrlKey && !e.altKey && !e.metaKey && !e.isComposing) {
+          if (e.shiftKey && this.onMacAction("nextDisplay")) {
+            // 切屏会释放已按下的键，之后再记下要吞掉的抬起。
+            this.swallowed.add(code);
+            return;
+          }
+          if (!e.shiftKey && !this.locked && !this.relative && !this.pressed.size) {
+            this.holdEsc(true);
+            return;
+          }
+        }
       }
       // 锁定时的 Esc（全屏时浏览器不再用它解除锁定）：照常发给对方，按住够久就解除，松开之前不发自动重复
       if (code === "Escape" && (this.escHeld || this.locked || (doc && pageFullscreen(doc).windowedLocked))) {
@@ -622,7 +672,16 @@ export class RemoteInput {
       const code = physicalCode(e);
       if (!code) return;
       if (this.swallowed.delete(code)) return;
-      if (code === "Escape") this.cancelEscHold();
+      if (code === "Escape" && this.deferredEsc) {
+        const tap = this.escTimer !== undefined;
+        this.cancelEscHold();
+        if (tap) this.enqueue([{ type: "key", code, down: true }, { type: "key", code, down: false }], true);
+        return;
+      }
+      if (code === "Escape") {
+        this.cancelEscHold();
+        if (this.onMacAction && !this.pressed.has(code)) return; // 失焦或重连后迟到的抬起
+      }
       if (IS_MAC && code === "CapsLock") return this.tapCaps();
       this.pressed.delete(code);
       const events: InputEvent[] = [];

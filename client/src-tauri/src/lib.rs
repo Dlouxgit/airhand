@@ -33,6 +33,8 @@ mod fullscreen;
 pub mod host;
 #[cfg(target_os = "macos")]
 mod login_item;
+#[cfg(target_os = "macos")]
+mod mac_shortcuts;
 mod pointer;
 mod popout;
 mod single_instance;
@@ -454,6 +456,7 @@ fn on_console_destroyed(app: &AppHandle) {
     {
         // 全屏中被关掉时菜单栏和程序坞还藏着
         fullscreen::reset(app);
+        mac_shortcuts::reset();
         show_in_dock(app, false);
     }
     let dirs: Vec<PathBuf> =
@@ -1264,6 +1267,10 @@ pub fn run() {
             clipboard_text,
             set_fullscreen,
             window_fullscreen,
+            #[cfg(target_os = "macos")]
+            mac_shortcuts::capture_mac_shortcuts,
+            #[cfg(target_os = "macos")]
+            mac_shortcuts::release_mac_shortcuts,
             warp_pointer,
             popout_set_fullscreen,
             popout_fullscreen,

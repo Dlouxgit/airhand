@@ -2,8 +2,124 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { RemoteInput } from "../src/lib/input.ts";
 import { pageFullscreen, type ShortcutStatus } from "../src/lib/keyboard-lock.ts";
+import { bindMacShortcuts } from "../src/lib/mac-shortcuts.ts";
 
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+test("Mac 透传只补齐缺少的修饰键，失焦、仅观看、解绑后丢弃旧通道消息", async () => {
+  const { screen, win, fire, status } = fixture();
+  const sent: string[] = [];
+  const input = new RemoteInput(screen, () => true, events => {
+    for (const e of events) if (e.type === "key") sent.push(e.code + (e.down ? "+" : "-"));
+  });
+  input.interactive = true;
+  let releases = 0;
+  const session = {
+    canCaptureKeyboard: true, shortcutMode: "focus",
+    shortcutInput: () => ({ input, label: null }),
+  };
+  const callbacks: ((key: "space" | "tab" | "backTab" | "shiftD") => void)[] = [];
+  const unbind = bindMacShortcuts(session as any, screen, value => status.push(value), (_, receive) => {
+    callbacks.push(receive);
+    return { ready: Promise.resolve(), release() { releases++; } };
+  });
+  assert.equal(callbacks.length, 0);
+  screen.focus();
+  await settle();
+  assert.equal(status.at(-1), "locked");
+  fire("keydown", { code: "MetaRight" });
+  callbacks[0]("space");
+  callbacks[0]("tab");
+  fire("keyup", { code: "MetaRight" });
+  await settle();
+  assert.deepEqual(sent.splice(0), ["MetaRight+", "Space+", "Space-", "Tab+", "Tab-", "MetaRight-"]);
+  input.shouldSwapCtrlCommand = () => true;
+  callbacks[0]("shiftD");
+  await settle();
+  assert.deepEqual(sent.splice(0), ["ControlLeft+", "ShiftLeft+", "KeyD+", "KeyD-", "ShiftLeft-", "ControlLeft-"]);
+  win.dispatchEvent(new Event("blur"));
+  assert.equal(releases, 1);
+  win.dispatchEvent(new Event("focus"));
+  await settle();
+  callbacks[0]("tab");
+  session.canCaptureKeyboard = false;
+  callbacks[1]("space");
+  session.canCaptureKeyboard = true;
+  unbind!();
+  assert.equal(releases, 2);
+  callbacks[1]("shiftD");
+  await settle();
+  assert.deepEqual(sent, []);
+  input.dispose();
+});
+
+test("Mac Esc 短按发往远程，长按一次只切换一次，失焦或断开取消", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { screen, win, fire, doc } = fixture();
+  const sent: string[] = [];
+  const local: string[] = [];
+  const input = new RemoteInput(screen, () => true, events => {
+    for (const e of events) if (e.type === "key") sent.push(e.code + (e.down ? "+" : "-"));
+  });
+  input.interactive = true;
+  input.onMacAction = action => { local.push(action); return true; };
+  const progress: number[] = [];
+  input.onMacEscHold = ms => progress.push(ms);
+  screen.focus();
+  const esc = { code: "Escape" };
+  fire("keydown", esc);
+  t.mock.timers.tick(999);
+  assert.deepEqual(progress, [1000]);
+  fire("keyup", esc);
+  assert.deepEqual(progress.splice(0), [1000, 0]);
+  await settle();
+  assert.deepEqual(sent.splice(0), ["Escape+", "Escape-"]);
+  assert.deepEqual(local, []);
+  for (let i = 1; i <= 2; i++) {
+    fire("keydown", esc);
+    t.mock.timers.tick(1000);
+    fire("keydown", { ...esc, repeat: true });
+    t.mock.timers.tick(1100);
+    fire("keyup", esc);
+    assert.equal(local.length, i);
+    assert.deepEqual(progress.splice(0), [1000, 0]);
+  }
+  for (const cancel of [
+    () => win.dispatchEvent(new Event("blur")),
+    () => screen.blur(),
+    () => { doc.hidden = true; doc.dispatchEvent(new Event("visibilitychange")); },
+    () => input.reset(),
+  ]) {
+    screen.focus();
+    fire("keydown", esc);
+    t.mock.timers.tick(500);
+    cancel();
+    assert.deepEqual(progress.splice(0), [1000, 0]);
+    t.mock.timers.tick(600);
+    fire("keyup", esc);
+    doc.hidden = false;
+  }
+  await settle();
+  assert.deepEqual(local, ["toggle", "toggle"]);
+  assert.deepEqual(sent, []);
+  input.dispose();
+});
+
+test("Mac 透传等待安装时失焦或授权失败，不能显示已接管", async () => {
+  const { screen, status } = fixture();
+  const session = { shortcutMode: "focus", canCaptureKeyboard: true, shortcutInput: () => ({ input: {}, label: null }) };
+  let count = 0;
+  const unbind = bindMacShortcuts(session as any, screen, value => status.push(value), () => ({
+    ready: ++count === 1 ? Promise.resolve() : Promise.reject(new Error("denied")), release() {},
+  }));
+  screen.focus();
+  screen.blur();
+  screen.focus();
+  await settle();
+  assert.equal(status.includes("locked"), false);
+  assert.equal(status.at(-1), "failed");
+  unbind!();
+});
 
 /** 一个窗口。网页全屏和键盘锁都可以延迟返回，模拟等待授权期间切换窗口或会话。 */
 function fixture() {

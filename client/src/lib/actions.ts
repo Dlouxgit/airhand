@@ -125,6 +125,9 @@ export async function openSession(code: string, settings: QualitySettings, opts:
   s.onConnected = rememberSession;
   s.onSettingsChange = rememberQuality;
   s.onInputSettingsChange = rememberInputSettings;
+  s.onMacShortcutsChange = (enabled) => {
+    setDevices(devices.patchDevice(store.get().devices, s, { macShortcuts: enabled }));
+  };
 }
 
 /**

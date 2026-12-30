@@ -383,6 +383,8 @@ export interface SavedDevice {
   mouse?: MouseMode | null;
   /** 操作这台 Mac 时互换物理 Ctrl 和 Command 键，默认关闭 */
   swapCtrlCommand?: boolean;
+  /** 本机 Mac 控制这个设备时，远程画面聚焦后透传系统快捷键 */
+  macShortcuts?: boolean;
   /** 对方的端到端加密公钥（64 位十六进制，第一次连上时记下）：之后只认它 */
   hostKey: string | null;
 }
@@ -808,6 +810,7 @@ export interface Backend {
 
 /** 无边框窗口的操作。拖动和双击最大化由 Tauri 按 data-tauri-drag-region 处理 */
 export interface WindowFrame {
+  focus(): Promise<void>;
   /** 不传 label 是控制台，传了是对应的弹出窗口。 */
   visibilityWindow(label?: string): Promise<VisibilityWindow | null>;
   /** 当前窗口所在显示器的物理像素，不受 WebView 缩放影响。 */

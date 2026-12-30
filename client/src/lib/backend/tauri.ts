@@ -32,6 +32,7 @@ function windowFrame(): WindowFrame {
   const w = getCurrentWindow();
   return {
     visibilityWindow: async (label) => label ? TauriWindow.getByLabel(label) : w,
+    focus: () => w.setFocus(),
     monitorSize: async () => {
       const monitor = await currentMonitor();
       return monitor && { width: monitor.size.width, height: monitor.size.height };

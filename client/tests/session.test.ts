@@ -32,7 +32,7 @@ function fakeCanvas() {
 function fakePopout(w: number, h: number) {
   const p: any = {
     root: { classList: { add() {} } },
-    screen: { style: {}, addEventListener() {}, focus() {}, getBoundingClientRect: () => ({ left: 0, top: 0 }) },
+    screen: { style: {}, addEventListener() {}, appendChild() {}, focus() {}, getBoundingClientRect: () => ({ left: 0, top: 0 }) },
     viewport: { w, h }, dpr: 1, closed: false, hidden: false, onClosed: null, onResize: null, onChange: null,
     hide(hidden: boolean) { this.hidden = hidden; this.onVisibilityChange?.(); },
     focus() {},
@@ -111,15 +111,15 @@ function sessionHarness(connect?: (code: string, resume: any, opts: any, clipboa
   });
   session.input.cursor = new LocalCursor(session.screen);
   // 也可以走真正的构造函数和输入队列。
-  const create = (mode: string, target = { server: "a:4433", link: sandbox.api }) => {
+  const create = (mode: string, target = { server: "a:4433", link: sandbox.api }, saved: { mouse?: string; macShortcuts?: boolean } = { mouse: "game" }) => {
     sandbox.document = { createElement: () => Object.assign(new EventTarget(), fakeCanvas(), { appendChild() {}, focus() {} }) };
     sandbox.ViewScroll = class { detach() {} };
     sandbox.AudioOutput = class { enable() {} disable() {} };
     sandbox.MicCapture = class {};
     sandbox.api.view = () => session.view;
-    return new sandbox.RemoteSession(target, "123456", {}, { mouse: "game" }, null, mode);
+    return new sandbox.RemoteSession(target, "123456", {}, saved, null, mode);
   };
-  return { session, create, calls, timers, store: storeState, event: (ev: any) => sink(ev), resolve: () => resolve({ sid: 7, resume: [], hostName: "host", hostOs: "Android" }) };
+  return { session, create, calls, timers, sandbox, store: storeState, event: (ev: any) => sink(ev), resolve: () => resolve({ sid: 7, resume: [], hostName: "host", hostOs: "Android" }) };
 }
 
 test("文字分块保留 emoji 的代理对，每块都能独立编码成 UTF-8", () => {
@@ -640,6 +640,81 @@ test("软件光标默认关闭，浏览器和桌面版分别保存，切换立�
   assert.equal(loadStore(prefs).get().softwareCursor, true);
   web.setSoftwareCursor(false);
   assert.equal(loadStore(prefs).get().softwareCursor, false);
+});
+
+test("Mac 桌面按设备恢复透传，长按 Esc 切换并保存，非 Mac 不接管", () => {
+  const h = sessionHarness();
+  h.sandbox.api.kind = "desktop";
+  h.sandbox.OS = "mac";
+  const saved = { macShortcuts: false };
+  const s = h.create("desktop", undefined, saved);
+  s.onMacShortcutsChange = (enabled: boolean) => { saved.macShortcuts = enabled; };
+  assert.equal(s.shortcutMode, "local");
+  assert.equal(s.input.onMacAction("toggle"), false);
+  Object.assign(s, { state: "live", sid: 7 });
+  assert.equal(s.input.onMacAction("toggle"), true);
+  assert.equal(saved.macShortcuts, true);
+  assert.equal(h.create("desktop", undefined, saved).shortcutMode, "focus");
+  assert.equal(h.create("viewOnly", undefined, saved).canCaptureKeyboard, false);
+  h.sandbox.OS = "win";
+  const win = h.create("desktop", undefined, saved);
+  assert.equal(win.shortcutMode, "fullscreen");
+  assert.equal(win.input.onMacAction, undefined);
+  s.input.onMacAction("toggle");
+  assert.equal(saved.macShortcuts, false);
+});
+
+test("Mac Shift+Esc 按 1 → 2 → 全部 → 1 轮换，不等对方确认，也能从菜单打开的总览回到 1", () => {
+  const h = sessionHarness();
+  h.sandbox.api.kind = "desktop";
+  h.sandbox.OS = "mac";
+  const s = h.create("desktop", undefined, {});
+  const displays = ["A", "B"].map((name, index) => ({ name, index, width: 1280, height: 720 }));
+  Object.assign(s, { state: "live", sid: 7, displays, maxStreams: 2, wantName: "A" });
+  const cycle = () => assert.equal(s.input.onMacAction("nextDisplay"), true);
+  cycle();
+  assert.equal(s.wantName, "B");
+  assert.equal(s.allDisplays, false);
+  cycle();
+  assert.equal(s.allDisplays, true);
+  cycle();
+  assert.equal(s.allDisplays, false);
+  assert.equal(s.wantName, "A");
+  const views = h.calls.filter(c => c[0] === "view").map(c => c[2].map((v: any) => v.display));
+  assert.deepEqual(plain(views), [[1], [1, 0], [0]]);
+  s.setAllDisplays(true);
+  cycle();
+  assert.equal(s.allDisplays, false);
+  assert.equal(s.wantName, "A");
+});
+
+test("Mac Shift+Esc 不依赖透传，单路被控端跳过总览，独立窗口保持独立", () => {
+  const h = sessionHarness();
+  h.sandbox.api.kind = "desktop";
+  h.sandbox.OS = "mac";
+  const s = h.create("desktop", undefined, {});
+  const screens = ["A", "B"].map((name, index) => ({ name, index, width: 1280, height: 720 }));
+  Object.assign(s, { state: "live", sid: 7, displays: screens.slice(0, 1), wantName: "A" });
+  assert.equal(s.input.onMacAction("nextDisplay"), false);
+  s.displays = screens;
+  assert.equal(s.input.onMacAction("nextDisplay"), true);
+  assert.equal(s.wantName, "B");
+  s.input.onMacAction("nextDisplay");
+  assert.equal(s.wantName, "A");
+  assert.equal(s.shortcutMode, "local");
+  s.maxStreams = 2;
+  let focused = false;
+  const popout = fakePopout(1280, 720);
+  popout.focus = () => { focused = true; };
+  s.popouts.set("B", { name: "B", popout, input: {} });
+  s.input.onMacAction("nextDisplay");
+  assert.equal(focused, true);
+  assert.equal(s.nextDisplay(popout.screen), true);
+  assert.equal(s.allDisplays, true);
+  s.input.onMacAction("nextDisplay");
+  assert.equal(s.allDisplays, false);
+  assert.equal(s.popouts.size, 1);
+  assert.equal(s.wantName, "A");
 });
 
 test("系统快捷键默认仅全屏，窗口接管只属于当前连接，不能操作时也不占用本机快捷键", () => {

@@ -2462,6 +2462,45 @@ label.row-title {
   background: var(--toast-bg);
   animation: rise 0.2s var(--ease);
 }
+.esc-feedback {
+  position: absolute;
+  z-index: 4;
+  bottom: 15%;
+  left: 50%;
+  transform: translateX(-50%);
+  pointer-events: none;
+  width: min(320px, calc(100% - 32px));
+  padding: 14px 20px 16px;
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-lg);
+  background: var(--toast-bg);
+  color: var(--toast-fg);
+  text-align: center;
+  font-size: 14px;
+  font-weight: 600;
+}
+.esc-track {
+  height: 5px;
+  margin-top: 10px;
+  border-radius: 5px;
+  overflow: hidden;
+  background: color-mix(in srgb, currentColor 20%, transparent);
+}
+.esc-fill, .esc-complete, .esc-pending {
+  height: 100%;
+  border-radius: inherit;
+  background: currentColor;
+  transform-origin: left;
+}
+.esc-fill {
+  animation: esc-hold linear forwards;
+}
+@keyframes esc-hold {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(0.97); }
+}
+.esc-pending { transform: scaleX(0.97); }
+.esc-complete { background: var(--good-dot); }
 /* 对方复制了文件（网页版）：在画面下方提示下载，见 lib/files.ts */
 .files-bar {
   position: absolute;
@@ -3297,7 +3336,8 @@ label.row-title {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *,
+  /* 长按计时仍需与实际触发时间一致。 */
+  *:not(.esc-fill),
   *::before,
   *::after {
     animation-duration: 0.01ms !important;

@@ -14,6 +14,7 @@ import { api, MOUSE_MODES, type MouseMode, type Platform } from "../lib/api";
 import { type MsgKey, t, useT } from "../lib/i18n";
 import { LocalFiles } from "../lib/files";
 import { gamepads } from "../lib/gamepad";
+import { OS } from "../lib/platform";
 import { errorText, gamepadHint, noticeText, sessionStateText } from "../lib/messages";
 import { CODEC_LABEL } from "../lib/presets";
 import { SCROLL_STYLES } from "../lib/scroll-style";
@@ -371,6 +372,9 @@ export function SessionView({ s }: { s: RemoteSession }) {
               </button>
               {menu === "display" && (
                 <Dropdown onClose={closeMenu} className="display-menu">
+                  {api.kind === "desktop" && OS === "mac" && s.mode === "desktop" && (
+                    <div className="dd-foot muted small">{t(s.canShowAll ? "session.cycleMacDisplays" : "session.nextMacDisplay")}</div>
+                  )}
                   {s.displays.map((d) => {
                     const popped = s.isPopped(d.index);
                     const canPop = s.canPopOut(d.index);
@@ -492,7 +496,7 @@ export function SessionView({ s }: { s: RemoteSession }) {
                         {t(c.label)}
                       </button>
                     ))}
-                <ShortcutPicker s={s} />
+                <ShortcutPicker s={s} closeMenu={closeMenu} />
                 {s.hostPlatform === "mac" && (
                   <>
                     <div className="dd-sep" />

@@ -59,6 +59,7 @@ import { oriented, type ExtensionChoice, type Orientation } from "./connection-f
 import { RemoteInput } from "./input";
 import type { Cursor, CursorShape } from "./cursor";
 import type { ShortcutMode } from "./keyboard-lock";
+import { OS } from "./platform";
 import { gamepads, MAX_PADS, type GamepadTarget } from "./gamepad";
 import type { AvSyncStats } from "./avsync";
 import { bestCodec, codecUsable } from "./codec";
@@ -253,8 +254,9 @@ export class RemoteSession implements GamepadTarget {
   /** 按设备记住的偏好，只在对方报告 mac 平台时用于输入 */
   swapCtrlCommand = false;
   onInputSettingsChange: ((s: RemoteSession) => void) | null = null;
-  /** 系统快捷键只对本次连接生效（包括它的独立窗口），不影响其它电脑。 */
+  /** Windows 只对本次连接生效。Mac 的菜单和长按 Esc 都按设备保存。 */
   shortcutMode: ShortcutMode = "fullscreen";
+  onMacShortcutsChange: ((enabled: boolean) => void) | null = null;
 
   /** 变化计数，供 React useSyncExternalStore 使用 */
   version = 0;
@@ -360,7 +362,7 @@ export class RemoteSession implements GamepadTarget {
     target: SessionTarget,
     code: string,
     settings: QualitySettings,
-    saved?: Pick<SavedDevice, "resume" | "name" | "os" | "hostKey" | "mouse" | "swapCtrlCommand">,
+    saved?: Pick<SavedDevice, "resume" | "name" | "os" | "hostKey" | "mouse" | "swapCtrlCommand" | "macShortcuts">,
     pairing?: string | null,
     mode: DesktopMode = "desktop",
     extension?: ExtensionChoice,
@@ -412,6 +414,9 @@ export class RemoteSession implements GamepadTarget {
     });
     this.input = this.newInput(this.screen, (x, y) => this.locate(x, y));
     this.swapCtrlCommand = saved?.swapCtrlCommand ?? false;
+    if (api.kind === "desktop" && OS === "mac" && mode === "desktop") {
+      this.shortcutMode = saved?.macShortcuts ? "focus" : "local";
+    }
     // 这台电脑上次用的鼠标模式（不算换：不用告诉谁）。之后用户换了（菜单、快捷键）：告诉对方画不画光标、记下来
     this.input.setMode(mode === "desktop" ? saved?.mouse ?? "auto" : "desktop", false);
     this.audio.onClock = (hostUs, localMs, appliedMs) => this.view.audioClock(hostUs, localMs, appliedMs);
@@ -442,6 +447,14 @@ export class RemoteSession implements GamepadTarget {
       locate,
     );
     input.allowGame = !this.application;
+    if (api.kind === "desktop" && OS === "mac" && !this.application && !this.extension) {
+      input.onMacAction = (action) => {
+        if (this.mode !== "desktop" || !this.canCaptureKeyboard) return false;
+        if (action === "nextDisplay") return this.nextDisplay(screen);
+        this.setMacShortcuts(this.shortcutMode !== "focus");
+        return true;
+      };
+    }
     // 鼠标切换了绝对 / 相对、锁定了 / 解除了：本机指针显示与否、工具栏的状态跟着变
     input.onModeChange = () => {
       this.applyCursor();
@@ -1673,6 +1686,29 @@ export class RemoteSession implements GamepadTarget {
     this.command({ cmd: "settings", sid: this.sid, settings: this.effectiveSettings() });
   }
 
+  /** 从当前窗口轮换。远端确认前再次切换时，以上次请求的显示器为准。 */
+  private nextDisplay(screen: HTMLElement) {
+    if (this.displays.length < 2) return false;
+    const current = screen === this.screen ? this.wanted().find(i => !this.isPopped(i))
+      : this.popoutWindows.find(d => d.popout.screen === screen)?.display;
+    if (current === undefined) return false;
+    // 总览是主窗口的最后一站。按请求状态轮换，不等被控端确认多路画面。
+    const fromAll = screen === this.screen && this.allDisplays;
+    const next = fromAll ? 0 : (current + 1) % this.displays.length;
+    const showAll = !fromAll && next === 0 && this.canShowAll;
+    if (!showAll && this.isPopped(next)) {
+      this.focusPopout(next);
+    } else {
+      if (showAll) this.setAllDisplays(true);
+      else this.selectDisplay(next);
+      if (screen !== this.screen) {
+        void api.frame?.focus().catch(() => window.focus());
+        this.focus();
+      }
+    }
+    return true;
+  }
+
   /** 只看对方的第 index 个显示器（它在单独的窗口里的话先放回来） */
   selectDisplay(index: number) {
     if (this.extension) return;
@@ -2048,10 +2084,23 @@ export class RemoteSession implements GamepadTarget {
     this.emit();
   }
 
+  setMacShortcuts(enabled: boolean) {
+    if (this.mode !== "desktop") return;
+    this.setShortcutMode(enabled ? "focus" : "local");
+    this.onMacShortcutsChange?.(enabled);
+  }
+
   setShortcutMode(mode: ShortcutMode) {
     if (this.mode !== "desktop" || this.shortcutMode === mode) return;
     this.shortcutMode = mode;
     this.emit();
+  }
+
+  shortcutInput(screen: HTMLElement) {
+    if (screen === this.screen) return { input: this.input, label: null };
+    for (const { popout, input } of this.popouts.values()) {
+      if (screen === popout.screen) return { input, label: popout.label };
+    }
   }
 
   /** 等 hello 和连接结果都到了再占用系统快捷键。主画面和独立窗口还要各自判断焦点。 */
